@@ -1,0 +1,161 @@
+# PLAN.md — Milestones and Shared State
+
+This file is the **single source of truth** for project progress. Work may move between models and sessions; if it is not checked here, it is not done.
+
+## Status legend
+
+- `[ ]` not started
+- `[~]` in progress
+- `[x]` done and verified
+- `[!]` blocked (add the reason below the item)
+
+## Current state
+
+**2026-11-15 — Documentation skeleton complete. No source code yet.**
+
+Next step: M1 (project skeleton, CMake, dependencies, Node + keypair).
+
+## Milestones
+
+### M0 — Documentation skeleton
+
+- [x] `README.md` — overview, build, experiments, structure
+- [x] `docs/THREAT_MODEL.md` — assets, adversary, out-of-scope, invariants, trade-off
+- [x] `docs/ARCHITECTURE.md` — components, formats, protocols, fault injection
+- [x] `PLAN.md` — milestones, decisions, open questions
+- [x] `AGENTS.md` — rules for coding agents
+- [x] No source files added
+
+**Acceptance:** scope and threat model are explicit; architecture and milestones are reviewable.
+
+### M1 — Project skeleton, CMake, dependencies, Node + keypair
+
+- [ ] CMake project targeting C++17, warnings enabled
+- [ ] Dependency discovery: libsodium, ZeroMQ, cppzmq, Catch2 (pinned fetch)
+- [ ] Repository hygiene: `.gitignore`, build/ and results/ excluded
+- [ ] `Node` owns an Ed25519 keypair; identity is the public key
+- [ ] Thin crypto wrapper over libsodium with typed errors
+- [ ] Unit tests: keygen, sign/verify, tampered message, wrong key
+- [ ] Builds cleanly on macOS arm64 and Linux
+
+**Acceptance:** fresh configure + build succeeds; `ctest` is green; no cryptographic primitive is implemented by hand.
+
+### M2 — Certificate and offline verification
+
+- [ ] Canonical wire format: version, subject key, epoch, signature list
+- [ ] Domain-separated signed payload; strict decoder with bounds checks
+- [ ] Certificate assembly from shares
+- [ ] `Verifier::verify_certificate` with typed accept/reject results
+- [ ] Distinct-signer set; duplicate entries never inflate the count
+- [ ] Reject unknown signers, insufficient signatures, malformed input
+- [ ] Epoch high-water mark and replay tests
+- [ ] Unit tests for every verifier branch
+
+**Acceptance:** a certificate with `t` distinct valid signatures is accepted; `t-1`, duplicate signers, tampered bytes, replayed epochs, and unknown signers are rejected.
+
+### M3 — Join protocol over local ZeroMQ
+
+- [ ] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
+- [ ] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker)
+- [ ] `InMemoryTransport` for fast tests
+- [ ] Node CLI: id, listen address, threshold, genesis/member file
+- [ ] Timeouts, bounded retries, jittered backoff, idempotent shares
+- [ ] 3–5 node processes join a legitimate node end to end
+- [ ] Integration test: happy path and one member offline
+
+**Acceptance:** a new node joins a local 5-node network with `t=3`; logs show `t` distinct shares and a verified certificate on every node.
+
+### M4 — FaultyTransport and experiments
+
+- [ ] `FaultyTransport` decorator: loss, delay, jitter, partition sets
+- [ ] Seeded per-link RNG; fixed fault-decision order
+- [ ] Event log (drop/deliver/partition) for audit
+- [ ] Determinism test: same seed/config ⇒ identical trace
+- [ ] Experiment 1: admission latency vs 0/10/30/50% loss
+- [ ] Experiment 2: attack success vs `f` and `t` (show break at `t <= f`)
+- [ ] CSV + JSON config artifacts; results summary checked in
+- [ ] Plotting script and report template
+
+**Acceptance:** rerunning an experiment with the same seed produces identical results; tables/plots show the expected `t > f` boundary.
+
+### M5 — Revocation and partition merge
+
+- [ ] Revocation record: encode, sign shares, assemble, verify
+- [ ] `REVOKE_REQ` → `SHARE` → `REVOCATION` flow
+- [ ] Revoked key rejected as subject and excluded as signer
+- [ ] Revocation checked before trusting any peer message
+- [ ] Partition schedule: independent admission on each side
+- [ ] Merge: exchange certs/revocations, verify, install, recompute member set
+- [ ] Revocation precedence test, including merge-order independence
+- [ ] Experiment 3: partition/merge behavior and convergence
+
+**Acceptance:** after merge, all reachable nodes reject the revoked key and converge on the same membership view; revocation wins regardless of arrival order.
+
+### M6 — Results write-up and README polish
+
+- [ ] Final experiment runs with recorded commit hash, seed, and config
+- [ ] Results tables and plots for all three experiments
+- [ ] Analysis: where the system breaks (`t <= f`), liveness limits, partition behavior
+- [ ] README updated with real commands, measured numbers, and limitations
+- [ ] Reproduce-from-scratch check on a clean machine
+- [ ] `v0.1` tag or equivalent milestone marker
+
+**Acceptance:** a reader can clone, build, and reproduce every reported number using the documented commands and seeds.
+
+## Cross-cutting tasks
+
+- [ ] CI on macOS and Linux (optional, after M3)
+- [ ] Keep README/ARCHITECTURE in sync with implementation
+- [ ] Record every experiment as `(commit, seed, config, result file)`
+- [ ] No hidden defaults: every protocol parameter is visible in config/logs
+
+## Decision log
+
+| Date | Decision | Rationale |
+|---|---|---|
+| 2026-11-15 | Documentation skeleton before code | Align on threat model and interfaces while changes are cheap |
+| 2026-11-15 | C++17 + CMake | Required target; broad toolchain support |
+| 2026-11-15 | libsodium is the only crypto dependency | Avoid custom primitives and API sprawl |
+| 2026-11-15 | Brokerless ZeroMQ behind `Transport` | Simple multi-process experiments; transport can be swapped |
+| 2026-11-15 | Catch2 for tests | Lightweight unit tests with a clean assertion model |
+| 2026-11-15 | Fault injection in-process, not OS tools | Identical behavior on macOS and Linux; seeded reproducibility |
+| 2026-11-15 | Revocation wins over admission | Fail-secure requirement; merge order must not matter |
+| 2026-11-15 | Safety target is `t > f` | Stated project requirement; stronger quorum conditions are an open question |
+
+New decisions are appended here in the same commit as the change they describe.
+
+## Open questions
+
+| # | Question | Impact | Status |
+|---|---|---|---|
+| Q1 | What exactly is an epoch: global generation, per-subject generation, or both? Who may advance it? | Replay/freshness semantics, merge ordering | Open |
+| Q2 | What does the enrollment credential consist of (provisioned allowlist, operator signature, pre-shared secret)? | Real Sybil resistance beyond threshold signing | Open |
+| Q3 | How do nodes converge on the member set after long partitions and membership churn? | Offline verification completeness | Open |
+| Q4 | Should signer revocation retroactively invalidate certificates, or only prevent future signatures? | Fail-secure vs availability; cascading de-admission | Open |
+| Q5 | Is `t > f` sufficient, or must `n` and `t` satisfy a quorum-intersection bound such as `n >= 3f + 1`, `t = 2f + 1`? | Conflict analysis across partitions | Open |
+| Q6 | Can a revoked key be re-admitted (new key vs. explicit re-admission epoch)? | Revocation-policy simplicity | Open |
+| Q7 | What are the default `t`, retry budget, and timeout values? | Liveness and experiment comparability | Open |
+| Q8 | Virtual clock or real time for `FaultyTransport`? | Determinism strength vs implementation complexity | Open |
+| Q9 | Plotting toolchain: Python/matplotlib, gnuplot, or checked-in CSV only? | Reproducibility and dependencies | Open |
+
+Resolve a question by recording the decision in the log above, updating the affected docs, and adding a test that enforces it.
+
+## Working agreement
+
+1. **One milestone step per commit.** Do not mix unrelated changes.
+2. **Build and tests must pass** before committing. A broken state never lands.
+3. **Update this file in the same commit** as the work: checkboxes, decision log, and open questions.
+4. **Do not change the threat model unilaterally.** See [AGENTS.md](AGENTS.md).
+5. **Experiments are recorded** with commit hash, seed, config, and result path.
+6. **No scope creep.** Implement only the current milestone and its acceptance criteria.
+7. **Docs stay true.** If behavior or CLI changes, update README/ARCHITECTURE immediately.
+
+## Definition of done
+
+A task is done when:
+
+- the implementation matches the documented design or the docs are updated;
+- every new function has a test, including failure paths;
+- the full suite passes locally;
+- `PLAN.md` reflects the new state;
+- the change is committed with a message naming the milestone step.

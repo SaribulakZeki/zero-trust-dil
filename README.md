@@ -1,0 +1,132 @@
+# Decentralized Zero-Trust Membership for Disconnected Networks
+
+A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
+
+> **Status: documentation skeleton.** No source code exists yet. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+
+## Problem
+
+A field radio or sensor loses contact with headquarters. A new device arrives and wants to join the network. There is no central certificate authority, no online database, and no reliable path to either. Existing nodes must decide among themselves whether the newcomer is legitimate or a compromised/fake device. Later, every other node must be able to verify that decision offline, without contacting anyone.
+
+## Core idea
+
+Replace the central CA with a threshold of existing members:
+
+1. Every node has an Ed25519 key pair. **Identity = public key.**
+2. **Trust root:** a small set of genesis public keys provisioned before deployment. A self-generated key is not an identity until existing members vouch for it.
+3. A joining node X presents `(X_pubkey, epoch)` and its enrollment credential. Each member that accepts the credential signs `(X_pubkey, epoch)`.
+4. X collects at least **t signatures from t distinct members** and assembles a `Certificate`.
+5. Any node verifies offline: count valid signatures from distinct known members; accept iff `count >= t`. A set of signer keys prevents double counting.
+6. **Revocation:** if X is compromised, members issue a threshold-signed revocation record. Nodes check revocations before trusting any message, and **revocation wins over admission**.
+7. **Partitions:** each side may admit independently when it can reach t members. On merge, certificates and revocations are exchanged; revocation wins (fail secure).
+
+## Security summary
+
+Under the assumptions in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), no unauthorized key can obtain a valid certificate while fewer than `t` members are compromised (`t > f`).
+
+| Requirement | Mechanism |
+|---|---|
+| Offline verification | Certificate carries the signatures; no CA or online lookup |
+| Sybil resistance | Genesis-anchored identities + one vote per distinct member |
+| Replay resistance | Signatures bind to subject key + epoch; per-subject freshness policy |
+| Compromised members | Threshold `t > f`; no t shares without t colluders |
+| Fail secure | Valid revocation always overrides admission |
+| Lossy / delayed network | Timeouts, retries, idempotent messages |
+| Partition tolerance | Independent admission, deterministic merge, revocation precedence |
+
+The trade-off: larger `t` is safer but admission fails when fewer than `t` members are reachable. This is measured, not hand-waved — see [Evaluation](#evaluation).
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Assets, adversary, explicit out-of-scope, security invariants |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data formats, join/revocation/merge protocols, fault injection |
+| [PLAN.md](PLAN.md) | Milestones, checklists, decision log, open questions |
+| [AGENTS.md](AGENTS.md) | Rules for coding agents working in this repository |
+
+## Build (macOS arm64, Homebrew)
+
+Prerequisites:
+
+```sh
+brew install cmake libsodium zeromq cppzmq
+```
+
+Catch2 is pinned and fetched by CMake, so no global install is required.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+If CMake cannot find Homebrew packages on Apple Silicon:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+```
+
+On Linux, use the same commands with the distribution packages for libsodium, ZeroMQ, and cppzmq.
+
+> These commands describe the intended build. They work from milestone 1 onward; today the repository contains documentation only.
+
+## Running a local network
+
+Planned CLI (milestone 3):
+
+```sh
+./build/bin/ztm-node --id node1 --listen tcp://127.0.0.1:5551 --t 3 --members members.json
+```
+
+`--members` seeds the genesis trust root and the known member set. Start 3–5 node processes, then submit a join request:
+
+```sh
+./build/bin/ztm-node join --id node6 --connect tcp://127.0.0.1:5551 --credential creds/node6.json
+```
+
+## Evaluation
+
+The prototype is judged by reproducible numbers, not by the design alone.
+
+| # | Experiment | Question | Metrics |
+|---|---|---|---|
+| 1 | Admission latency vs packet loss (0%, 10%, 30%, 50%) | Does a legitimate node still join, and how long does it take? | median/p95 admission time, failure rate, retries |
+| 2 | Attack success vs `f` and `t` | Can a fake node be admitted with 0, 1, 2, … compromised members? | admission rate; expected break at `t <= f` |
+| 3 | Partition and merge | Do views converge, and does revocation win? | convergence time, conflicts, revoked-node acceptance |
+
+Planned experiment entry point:
+
+```sh
+./build/bin/ztm-experiment admission --loss 0.3 --seed 42 --t 3 --n 5 --trials 20
+```
+
+Every run is driven by a seeded RNG and writes a CSV plus a JSON config to `results/`, so every number in the write-up can be reproduced.
+
+## Project structure (planned)
+
+```
+.
+├── CMakeLists.txt
+├── README.md
+├── PLAN.md
+├── AGENTS.md
+├── docs/
+│   ├── THREAT_MODEL.md
+│   └── ARCHITECTURE.md
+├── include/ztm/        # public headers
+├── src/                # library and node implementation
+├── tests/              # Catch2 unit and integration tests
+├── experiments/        # experiment drivers
+└── results/            # generated CSV/plots (git-ignored except summaries)
+```
+
+## Testing
+
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation precedence, partition merge.
+- Integration tests: 3–5 real node processes over ZeroMQ, including loss and partition scenarios through `FaultyTransport`.
+- All tests must be deterministic; no sleeps in unit tests.
+
+## Scope and limitations
+
+This is a research prototype, not production cryptography or a deployment-ready protocol. Out of scope: physical key extraction, side channels, denial of service by jamming, and compromise of genesis keys. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the full list and residual risks.
