@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-23
-- Done: Documentation skeleton (README, threat model, architecture, PLAN, AGENTS) is written and committed as `b2d1239`; M0 is complete. No executable code or automated tests exist yet.
-- In progress: none.
-- Next step: M1 — add `CMakeLists.txt` for a C++17 build with libsodium, ZeroMQ/cppzmq, and Catch2 discovery, then confirm a clean configure/build.
-- Open decisions / gotchas: Q1, Q2, and Q5 are still open and affect the first protocol code; review the Open questions section before M2. The build/test commands in README and AGENTS are aspirational until M1 lands. `.DS_Store` is currently untracked.
-- How to verify: none yet — no source code, build system, or tests exist.
+- Done: M1 part A is implemented and verified on macOS arm64: C++17 CMake project with `-Wall -Wextra -Wpedantic`, libsodium 1.0.22 via pkg-config, Catch2 v3.7.1 via pinned FetchContent, `.gitignore`, `src/`, `include/ztm/`, and `tests/`; `tests/smoke_test.cpp` passes under CTest (1/1).
+- In progress: M1 part B — Node Ed25519 keypair, libsodium crypto wrapper, keygen/sign/verify tests, ZeroMQ/cppzmq discovery, and Linux build verification. `CMakeLists.txt` currently covers only libsodium and Catch2.
+- Next step: implement the `Node` Ed25519 keypair through a thin libsodium wrapper, with unit tests.
+- Open decisions / gotchas: Q1, Q2, and Q5 remain open and affect the first protocol code; review the Open questions section before M2. CMake 4.5.1 and libsodium 1.0.22 were installed with Homebrew; Catch2 is fetched on first configure. M1 part A changes are not committed.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 1/1 passing).
 
 ## Milestones
 
@@ -35,13 +35,14 @@ Update this section at the end of every session.
 
 ### M1 — Project skeleton, CMake, dependencies, Node + keypair
 
-- [ ] CMake project targeting C++17, warnings enabled
-- [ ] Dependency discovery: libsodium, ZeroMQ, cppzmq, Catch2 (pinned fetch)
-- [ ] Repository hygiene: `.gitignore`, build/ and results/ excluded
+- [x] CMake project targeting C++17, warnings enabled
+- [~] Dependency discovery: libsodium, ZeroMQ, cppzmq, Catch2 (pinned fetch) — libsodium and Catch2 v3.7.1 verified; ZeroMQ/cppzmq pending
+- [x] Repository hygiene: `.gitignore`, build/ and results/ excluded
+- [x] Toolchain smoke test: `sodium_init()` passes under CTest
 - [ ] `Node` owns an Ed25519 keypair; identity is the public key
 - [ ] Thin crypto wrapper over libsodium with typed errors
 - [ ] Unit tests: keygen, sign/verify, tampered message, wrong key
-- [ ] Builds cleanly on macOS arm64 and Linux
+- [~] Builds cleanly on macOS arm64 and Linux — macOS arm64 verified; Linux pending
 
 **Acceptance:** fresh configure + build succeeds; `ctest` is green; no cryptographic primitive is implemented by hand.
 
@@ -126,6 +127,7 @@ Update this section at the end of every session.
 | 2026-11-15 | Fault injection in-process, not OS tools | Identical behavior on macOS and Linux; seeded reproducibility |
 | 2026-11-15 | Revocation wins over admission | Fail-secure requirement; merge order must not matter |
 | 2026-11-15 | Safety target is `t > f` | Stated project requirement; stronger quorum conditions are an open question |
+| 2026-11-23 | Pin Catch2 to v3.7.1 via FetchContent | Stable Catch2 v3 release with no system dependency |
 
 New decisions are appended here in the same commit as the change they describe.
 
