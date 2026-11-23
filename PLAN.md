@@ -11,9 +11,14 @@ This file is the **single source of truth** for project progress. Work may move 
 
 ## Current state
 
-**2026-11-15 — Documentation skeleton complete. No source code yet.**
+Update this section at the end of every session.
 
-Next step: M1 (project skeleton, CMake, dependencies, Node + keypair).
+- Last session: 2026-11-23
+- Done: Documentation skeleton (README, threat model, architecture, PLAN, AGENTS) is written and committed as `b2d1239`; M0 is complete. No executable code or automated tests exist yet.
+- In progress: none.
+- Next step: M1 — add `CMakeLists.txt` for a C++17 build with libsodium, ZeroMQ/cppzmq, and Catch2 discovery, then confirm a clean configure/build.
+- Open decisions / gotchas: Q1, Q2, and Q5 are still open and affect the first protocol code; review the Open questions section before M2. The build/test commands in README and AGENTS are aspirational until M1 lands. `.DS_Store` is currently untracked.
+- How to verify: none yet — no source code, build system, or tests exist.
 
 ## Milestones
 

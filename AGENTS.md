@@ -11,6 +11,29 @@ This repository is a research prototype. Correctness, reproducibility, and an ho
 
 **`PLAN.md` is the single source of truth for progress.** If work is not reflected there, it is not done.
 
+## Session protocol
+
+### At session start
+
+1. Read this file.
+2. Read the **Current state** section of [PLAN.md](PLAN.md).
+3. Run `git log --oneline -10` and `git status`.
+4. Summarize where the project stands and what the next step is before writing any code.
+
+### At session end
+
+The session ends when the user says we are ending the session.
+
+1. Make sure the build and tests pass and report the result honestly.
+2. Update the **Current state** section of `PLAN.md`.
+3. Tick milestone items only if their tests pass.
+4. Append any decision made to the decision log with a one-line reason.
+5. Show `git diff PLAN.md`.
+
+Never mark something **Done** if it is untested or failing; put it under **In progress** instead.
+
+Do not run `git commit` yourself. At the end of each milestone step, propose a commit message and let the user run the commit.
+
 ## Non-negotiable rules
 
 ### 1. Crypto: libsodium only
@@ -43,11 +66,12 @@ This repository is a research prototype. Correctness, reproducibility, and an ho
 - Do not silently widen the scope, weaken an invariant, change `t > f`, or reinterpret “revocation wins.”
 - If the implementation needs a deviation, **stop and ask**. Record the resolution in the `PLAN.md` decision log and update the affected docs.
 
-### 5. Commit after each milestone step
+### 5. Propose a commit after each milestone step
 
-- Commit only when the build and full test suite pass.
-- One logical change per commit. Do not mix refactors with behavior changes.
-- Update `PLAN.md` checkboxes, decision log, and open questions in the same commit.
+- Do not run `git commit`; the user runs commits.
+- Propose a commit only when the build and full test suite pass.
+- One logical change per proposed commit. Do not mix refactors with behavior changes.
+- Include updates to `PLAN.md` checkboxes, decision log, and open questions.
 - Suggested message format: `m2: reject duplicate signers in certificate verification`.
 
 ### 6. Stay in scope
@@ -112,7 +136,7 @@ If Homebrew packages are not found: `-DCMAKE_PREFIX_PATH="$(brew --prefix)"`.
 - [ ] Every new function has tests, including failure paths
 - [ ] Full build and `ctest` pass
 - [ ] `PLAN.md` is updated
-- [ ] Change is committed with a milestone-prefixed message
+- [ ] Commit is proposed with a milestone-prefixed message (user runs it)
 
 ## When to ask
 
