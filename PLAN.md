@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-28
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 part A adds `include/ztm/messages.hpp`, `src/messages.cpp`, `include/ztm/transport.hpp`, `include/ztm/in_memory_transport.hpp`, and `src/in_memory_transport.cpp`: canonical `JOIN_REQ`/`SHARE`/`CERT` encoding with a strict typed decoder, the abstract `Transport`/`Envelope` interface, and a deterministic single-threaded `InMemoryHub`/`InMemoryTransport`. CTest passes 50/50.
-- In progress: M3 remaining — `ZmqTransport`, node CLI, timeouts/retries/backoff, and the join state machine. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
-- Next step: implement the join protocol state machine on top of `Transport` using `InMemoryTransport`, or add `ZmqTransport` for M3 part C.
-- Open decisions / gotchas: node address is the `PublicKey`; network address mapping belongs to `ZmqTransport`. Transport-level peers are unauthenticated; only signed `SHARE`/`CERT` payloads are trusted. Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. M3 part A changes are not committed. No ZeroMQ, threads, timeouts, retries, join state machine, or revocation code exists yet.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 50/50 passing).
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 parts A and B add canonical `JOIN_REQ`/`SHARE`/`CERT` messages, the `Transport`/`Envelope` interface, the deterministic `InMemoryHub`/`InMemoryTransport`, and the join state machine in `MemberNode` and `Joiner`. Members answer allowlisted requests at or above their minimum epoch and record verified certificates; joiners collect distinct valid shares, assemble and verify the certificate, then broadcast it. CTest passes 62/62.
+- In progress: M3 remaining — `ZmqTransport`, node CLI, timeouts/retries/backoff, and the 3–5 process end-to-end run. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
+- Next step: add ZeroMQ/cppzmq discovery and `ZmqTransport` (M3 part C) behind the existing `Transport` interface.
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. M3 part B changes are not committed. No ZeroMQ, threads, clocks, timeouts, retries, CLI, or revocation code exists yet.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 62/62 passing).
 
 ## Milestones
 
@@ -64,6 +64,7 @@ Update this section at the end of every session.
 - [x] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
 - [ ] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — `Transport` done; `ZmqTransport` pending
 - [x] `InMemoryTransport` for fast tests
+- [x] Join state machine (`MemberNode`/`Joiner`) over `InMemoryTransport`
 - [ ] Node CLI: id, listen address, threshold, genesis/member file
 - [ ] Timeouts, bounded retries, jittered backoff, idempotent shares
 - [ ] 3–5 node processes join a legitimate node end to end
@@ -134,6 +135,9 @@ Update this section at the end of every session.
 | 2026-11-28 | Construct the verifier through `Verifier::create()` returning `VerifierCreateResult` | Typed construction errors without throwing from a constructor |
 | 2026-11-28 | M3 node address = its `PublicKey`; mapping to network addresses lives inside `ZmqTransport` (M3 part C) | Keeps protocol and in-memory transport free of routing details |
 | 2026-11-28 | M3 messages are unauthenticated at the transport level; `SHARE` carries its own signature, and the final `CERT` is verified by `Verifier`. Enrollment credentials (Q2) stay deferred | The transport is a delivery mechanism; trust comes only from Ed25519 signatures |
+| 2026-11-28 | M3 members sign a `JOIN_REQ` only if the subject is in a provisioned allowlist; this is a temporary stand-in for enrollment credentials (Q2 stays open) | Keeps admission policy explicit and swappable without touching the signature check |
+| 2026-11-28 | M3 admitted nodes are recorded but do not become signers; the signer set stays the genesis members. Whether admitted nodes may sign is deferred (affects trust growth) | Avoids silently widening the trust root before the membership-closure question (Q3) is settled |
+| 2026-11-28 | `Joiner` validates its threshold in the constructor and throws `std::invalid_argument`; invalid threshold is a configuration error, unlike runtime certificate rejection | Fails fast at startup instead of carrying a permanently unusable joiner |
 
 New decisions are appended here in the same commit as the change they describe.
 

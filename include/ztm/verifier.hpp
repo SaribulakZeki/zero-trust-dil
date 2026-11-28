@@ -41,6 +41,8 @@ public:
 
     CertificateVerifyResult verify_certificate(const Certificate& certificate) const;
 
+    std::uint64_t min_epoch() const noexcept;
+
 private:
     Verifier(std::set<PublicKey> members,
              std::size_t threshold,

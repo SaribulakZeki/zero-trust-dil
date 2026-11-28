@@ -261,3 +261,11 @@ TEST_CASE("verifier rejects an invalid threshold at construction", "[verifier]")
     REQUIRE_FALSE(too_high);
     REQUIRE(too_high.error == ztm::VerifierConfigError::invalid_threshold);
 }
+
+TEST_CASE("verifier exposes its configured minimum epoch", "[verifier]")
+{
+    auto members = make_members(2);
+    auto verifier = make_verifier(members, 1, 42);
+
+    REQUIRE(verifier.min_epoch() == 42);
+}

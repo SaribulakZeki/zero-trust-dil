@@ -27,6 +27,11 @@ VerifierCreateResult Verifier::create(std::set<PublicKey> members,
     };
 }
 
+std::uint64_t Verifier::min_epoch() const noexcept
+{
+    return min_epoch_;
+}
+
 CertificateVerifyResult Verifier::verify_certificate(const Certificate& certificate) const
 {
     if (certificate.sigs.size() > MAX_SIGS) {
