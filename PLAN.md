@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-28
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`): C++17 CMake, libsodium, pinned Catch2, move-only Ed25519 keys, `Node`, and crypto unit tests. M2 part A adds `include/ztm/cert.hpp` and `src/cert.cpp`: the `Certificate`/`SignerSig` model, domain-separated `signed_payload()`, canonical encode/decode with strict typed errors and the 64-signature cap checked before allocation, plus `make_share()`. CTest passes 17/17.
-- In progress: M2 part B — certificate assembly, the threshold verifier, distinct/unknown-signer handling, and replay/epoch tests. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
-- Next step: implement the M2 verifier and certificate assembly using `t` distinct valid signatures from known members, with tests.
-- Open decisions / gotchas: Q1 and Q2 stay open for their deferred parts (epoch advancement in M5, enrollment credentials in M3); Q3 and Q5 also remain open. M2 part A changes are not committed. No certificate verification, threshold logic, ZeroMQ, transport, or revocation code exists yet.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 17/17 passing).
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), and M2 part A is committed (`476a1e1`): CMake, libsodium, pinned Catch2, Ed25519 keys, `Node`, and the certificate wire format. M2 part B adds `include/ztm/verifier.hpp` and `src/verifier.cpp`: typed verifier construction, threshold verification over known/distinct/non-self signers, stale-epoch rejection, malformed-input rejection, and `assemble_certificate()`. CTest passes 28/28.
+- In progress: M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification. M2 is complete.
+- Next step: add ZeroMQ/cppzmq discovery to `CMakeLists.txt` and verify configure/build for the remaining M1 dependency item.
+- Open decisions / gotchas: Q1 and Q2 stay open for their deferred parts (epoch advancement in M5, enrollment credentials in M3); Q3 and Q5 also remain open. M2 part B changes are not committed. The verifier enforces a fixed `min_epoch` and never advances it; no ZeroMQ, transport, join protocol, revocation, or enrollment code exists yet.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 28/28 passing).
 
 ## Milestones
 
@@ -50,12 +50,12 @@ Update this section at the end of every session.
 
 - [x] Canonical wire format: version, subject key, epoch, signature list
 - [x] Domain-separated signed payload; strict decoder with bounds checks
-- [ ] Certificate assembly from shares
-- [ ] `Verifier::verify_certificate` with typed accept/reject results
-- [ ] Distinct-signer set; duplicate entries never inflate the count
-- [ ] Reject unknown signers, insufficient signatures, malformed input
-- [ ] Epoch high-water mark and replay tests
-- [ ] Unit tests for every verifier branch
+- [x] Certificate assembly from shares
+- [x] `Verifier::verify_certificate` with typed accept/reject results
+- [x] Distinct-signer set; duplicate entries never inflate the count
+- [x] Reject unknown signers, insufficient signatures, malformed input
+- [x] Epoch high-water mark and replay tests — fixed `min_epoch` enforcement; advancement deferred to M5 (Q1)
+- [x] Unit tests for every verifier branch
 
 **Acceptance:** a certificate with `t` distinct valid signatures is accepted; `t-1`, duplicate signers, tampered bytes, replayed epochs, and unknown signers are rejected.
 
@@ -131,6 +131,7 @@ Update this section at the end of every session.
 | 2026-11-28 | Return `SignResult`/`VerifyResult` with `CryptoError`; throw only on fatal init/keygen failure | Expected verification failures stay value-based; fatal library failures still fail loudly |
 | 2026-11-28 | M2 epoch is a single `uint64_t` field inside the signed payload; who may advance it is deferred to M5 (Q1 stays open for that part) | Keep the M2 wire format minimal; epoch advancement needs merge semantics |
 | 2026-11-28 | M2 verifier only checks `t` distinct valid signatures from known members; enrollment credentials are deferred to M3 (Q2 stays open) | Separate the cryptographic membership proof from enrollment policy |
+| 2026-11-28 | Construct the verifier through `Verifier::create()` returning `VerifierCreateResult` | Typed construction errors without throwing from a constructor |
 
 New decisions are appended here in the same commit as the change they describe.
 

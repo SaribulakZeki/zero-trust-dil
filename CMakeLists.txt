@@ -31,6 +31,7 @@ add_library(ztm_core STATIC
     src/cert.cpp
     src/crypto.cpp
     src/node.cpp
+    src/verifier.cpp
 )
 target_include_directories(ztm_core PUBLIC include)
 target_link_libraries(ztm_core PUBLIC
@@ -64,6 +65,14 @@ target_link_libraries(cert_test PRIVATE
 )
 
 catch_discover_tests(cert_test)
+
+add_executable(verifier_test tests/verifier_test.cpp)
+target_link_libraries(verifier_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(verifier_test)
 
 add_executable(node_test tests/node_test.cpp)
 target_link_libraries(node_test PRIVATE
