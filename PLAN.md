@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-28
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 parts A and B add canonical `JOIN_REQ`/`SHARE`/`CERT` messages, the `Transport`/`Envelope` interface, the deterministic `InMemoryHub`/`InMemoryTransport`, and the join state machine in `MemberNode` and `Joiner`. Members answer allowlisted requests at or above their minimum epoch and record verified certificates; joiners collect distinct valid shares, assemble and verify the certificate, then broadcast it. CTest passes 62/62.
-- In progress: M3 remaining — `ZmqTransport`, node CLI, timeouts/retries/backoff, and the 3–5 process end-to-end run. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 parts A, B and C1 add canonical `JOIN_REQ`/`SHARE`/`CERT` messages, the `Transport`/`Envelope` interface, the deterministic `InMemoryHub`/`InMemoryTransport`, the join state machine, and injectable virtual-time retries. `Joiner` now has `JoinState {joining, joined, failed}`, schedules its first deadline in `start()`, resends only to members without valid shares, applies integer backoff plus seeded jitter, and stops sending once joined or after `max_retries`. CTest passes 73/73.
+- In progress: M3 remaining — `ZmqTransport`, node CLI, and the 3–5 process end-to-end run. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
 - Next step: add ZeroMQ/cppzmq discovery and `ZmqTransport` (M3 part C) behind the existing `Transport` interface.
-- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. M3 part B changes are not committed. No ZeroMQ, threads, clocks, timeouts, retries, CLI, or revocation code exists yet.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 62/62 passing).
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. `RetryPolicy` has no hidden defaults, so concrete timing values remain a config choice (Q7 partially open). M3 part C1 changes are not committed. No ZeroMQ, threads, CLI, or revocation code exists yet; no wall-clock API appears in `src/` or `include/`.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 73/73 passing).
 
 ## Milestones
 
@@ -66,7 +66,7 @@ Update this section at the end of every session.
 - [x] `InMemoryTransport` for fast tests
 - [x] Join state machine (`MemberNode`/`Joiner`) over `InMemoryTransport`
 - [ ] Node CLI: id, listen address, threshold, genesis/member file
-- [ ] Timeouts, bounded retries, jittered backoff, idempotent shares
+- [x] Timeouts, bounded retries, jittered backoff, idempotent shares
 - [ ] 3–5 node processes join a legitimate node end to end
 - [ ] Integration test: happy path and one member offline
 
@@ -138,6 +138,8 @@ Update this section at the end of every session.
 | 2026-11-28 | M3 members sign a `JOIN_REQ` only if the subject is in a provisioned allowlist; this is a temporary stand-in for enrollment credentials (Q2 stays open) | Keeps admission policy explicit and swappable without touching the signature check |
 | 2026-11-28 | M3 admitted nodes are recorded but do not become signers; the signer set stays the genesis members. Whether admitted nodes may sign is deferred (affects trust growth) | Avoids silently widening the trust root before the membership-closure question (Q3) is settled |
 | 2026-11-28 | `Joiner` validates its threshold in the constructor and throws `std::invalid_argument`; invalid threshold is a configuration error, unlike runtime certificate rejection | Fails fast at startup instead of carrying a permanently unusable joiner |
+| 2026-11-28 | Protocol timers use an injected virtual clock (`Clock` interface); no wall-clock calls in protocol code. Closes Q8 for protocol logic; `FaultyTransport` follows the same clock | Deterministic tests and identical schedules on every platform |
+| 2026-11-28 | Retry parameters live in an explicit `RetryPolicy` struct with no hidden defaults in protocol code (partially answers Q7; concrete default values are chosen in config) | Callers must state their timing policy; experiments stay reproducible |
 
 New decisions are appended here in the same commit as the change they describe.
 
@@ -151,8 +153,8 @@ New decisions are appended here in the same commit as the change they describe.
 | Q4 | Should signer revocation retroactively invalidate certificates, or only prevent future signatures? | Fail-secure vs availability; cascading de-admission | Open |
 | Q5 | Is `t > f` sufficient, or must `n` and `t` satisfy a quorum-intersection bound such as `n >= 3f + 1`, `t = 2f + 1`? | Conflict analysis across partitions | Open |
 | Q6 | Can a revoked key be re-admitted (new key vs. explicit re-admission epoch)? | Revocation-policy simplicity | Open |
-| Q7 | What are the default `t`, retry budget, and timeout values? | Liveness and experiment comparability | Open |
-| Q8 | Virtual clock or real time for `FaultyTransport`? | Determinism strength vs implementation complexity | Open |
+| Q7 | What are the default `t`, retry budget, and timeout values? | Liveness and experiment comparability | Partially resolved — explicit `RetryPolicy`; values chosen in config |
+| Q8 | Virtual clock or real time for `FaultyTransport`? | Determinism strength vs implementation complexity | Resolved — injected `Clock`; `FaultyTransport` uses the same clock |
 | Q9 | Plotting toolchain: Python/matplotlib, gnuplot, or checked-in CSV only? | Reproducibility and dependencies | Open |
 
 Resolve a question by recording the decision in the log above, updating the affected docs, and adding a test that enforces it.

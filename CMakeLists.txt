@@ -35,6 +35,7 @@ add_library(ztm_core STATIC
     src/member_node.cpp
     src/messages.cpp
     src/node.cpp
+    src/retry.cpp
     src/verifier.cpp
 )
 target_include_directories(ztm_core PUBLIC include)
@@ -101,6 +102,14 @@ target_link_libraries(join_test PRIVATE
 )
 
 catch_discover_tests(join_test)
+
+add_executable(retry_test tests/retry_test.cpp)
+target_link_libraries(retry_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(retry_test)
 
 add_executable(node_test tests/node_test.cpp)
 target_link_libraries(node_test PRIVATE

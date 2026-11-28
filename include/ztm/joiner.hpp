@@ -1,7 +1,9 @@
 #pragma once
 
+#include "ztm/clock.hpp"
 #include "ztm/messages.hpp"
 #include "ztm/node.hpp"
+#include "ztm/retry.hpp"
 #include "ztm/transport.hpp"
 #include "ztm/verifier.hpp"
 
@@ -13,25 +15,41 @@
 
 namespace ztm {
 
-// Drives the joining side of the M3 exchange: sends JOIN_REQ, collects SHARE
-// messages, and broadcasts a CERT once the assembled certificate verifies.
+enum class JoinState {
+    joining = 0,
+    joined,
+    failed,
+};
+
+// Drives the joining side of the M3 exchange: sends JOIN_REQ, retries on the
+// injected clock, collects SHARE messages, and broadcasts a CERT once the
+// assembled certificate verifies.
 class Joiner {
 public:
-    // Throws std::invalid_argument unless 1 <= threshold <= members.size().
+    // Throws std::invalid_argument unless 1 <= threshold <= members.size() and
+    // the retry policy is usable (positive timeouts, jitter <= 1000 permille).
     Joiner(Node node,
            Transport& transport,
            std::set<PublicKey> members,
            std::size_t threshold,
-           std::uint64_t epoch);
+           std::uint64_t epoch,
+           Clock& clock,
+           RetryPolicy policy,
+           std::uint64_t jitter_seed);
 
     Joiner(const Joiner&) = delete;
     Joiner& operator=(const Joiner&) = delete;
 
+    // Sends the first JOIN_REQ round and schedules the first deadline.
+    // Calling start() again while joining is a no-op.
     void start();
 
-    // Processes the messages queued at entry to the call. Returns how many
-    // envelopes were processed. Non-blocking and deterministic.
+    // Processes the messages queued at entry to the call, then applies the
+    // retry deadline. Returns how many envelopes were processed. Non-blocking
+    // and deterministic.
     std::size_t step();
+
+    JoinState state() const noexcept;
 
     bool joined() const noexcept;
 
@@ -39,10 +57,17 @@ public:
 
     PublicKey identity() const noexcept;
 
+    // std::nullopt when no retry is scheduled (joined, failed, or complete).
+    std::optional<std::uint64_t> next_deadline_ms() const noexcept;
+
+    std::uint32_t retries() const noexcept;
+
 private:
     void handle(const Envelope& envelope);
     void handle_share(const Share& share);
     void try_finalize();
+    void send_join_requests(bool skip_answered);
+    void apply_deadline();
 
     Node node_;
     Transport& transport_;
@@ -52,7 +77,13 @@ private:
     std::set<PublicKey> members_;
     std::map<PublicKey, SignerSig> shares_;
     std::optional<Certificate> certificate_;
-    bool joined_ = false;
+    JoinState state_ = JoinState::joining;
+    Clock& clock_;
+    RetryPolicy policy_;
+    JitterSource jitter_;
+    std::uint64_t timeout_ms_ = 0;
+    std::uint32_t retries_ = 0;
+    std::optional<std::uint64_t> deadline_ms_;
 };
 
 } // namespace ztm
