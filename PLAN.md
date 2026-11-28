@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-28
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), and M2 part A is committed (`476a1e1`): CMake, libsodium, pinned Catch2, Ed25519 keys, `Node`, and the certificate wire format. M2 part B adds `include/ztm/verifier.hpp` and `src/verifier.cpp`: typed verifier construction, threshold verification over known/distinct/non-self signers, stale-epoch rejection, malformed-input rejection, and `assemble_certificate()`. CTest passes 28/28.
-- In progress: M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification. M2 is complete.
-- Next step: add ZeroMQ/cppzmq discovery to `CMakeLists.txt` and verify configure/build for the remaining M1 dependency item.
-- Open decisions / gotchas: Q1 and Q2 stay open for their deferred parts (epoch advancement in M5, enrollment credentials in M3); Q3 and Q5 also remain open. M2 part B changes are not committed. The verifier enforces a fixed `min_epoch` and never advances it; no ZeroMQ, transport, join protocol, revocation, or enrollment code exists yet.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 28/28 passing).
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 part A adds `include/ztm/messages.hpp`, `src/messages.cpp`, `include/ztm/transport.hpp`, `include/ztm/in_memory_transport.hpp`, and `src/in_memory_transport.cpp`: canonical `JOIN_REQ`/`SHARE`/`CERT` encoding with a strict typed decoder, the abstract `Transport`/`Envelope` interface, and a deterministic single-threaded `InMemoryHub`/`InMemoryTransport`. CTest passes 50/50.
+- In progress: M3 remaining — `ZmqTransport`, node CLI, timeouts/retries/backoff, and the join state machine. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
+- Next step: implement the join protocol state machine on top of `Transport` using `InMemoryTransport`, or add `ZmqTransport` for M3 part C.
+- Open decisions / gotchas: node address is the `PublicKey`; network address mapping belongs to `ZmqTransport`. Transport-level peers are unauthenticated; only signed `SHARE`/`CERT` payloads are trusted. Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. M3 part A changes are not committed. No ZeroMQ, threads, timeouts, retries, join state machine, or revocation code exists yet.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 50/50 passing).
 
 ## Milestones
 
@@ -61,9 +61,9 @@ Update this section at the end of every session.
 
 ### M3 — Join protocol over local ZeroMQ
 
-- [ ] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
-- [ ] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker)
-- [ ] `InMemoryTransport` for fast tests
+- [x] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
+- [ ] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — `Transport` done; `ZmqTransport` pending
+- [x] `InMemoryTransport` for fast tests
 - [ ] Node CLI: id, listen address, threshold, genesis/member file
 - [ ] Timeouts, bounded retries, jittered backoff, idempotent shares
 - [ ] 3–5 node processes join a legitimate node end to end
@@ -132,6 +132,8 @@ Update this section at the end of every session.
 | 2026-11-28 | M2 epoch is a single `uint64_t` field inside the signed payload; who may advance it is deferred to M5 (Q1 stays open for that part) | Keep the M2 wire format minimal; epoch advancement needs merge semantics |
 | 2026-11-28 | M2 verifier only checks `t` distinct valid signatures from known members; enrollment credentials are deferred to M3 (Q2 stays open) | Separate the cryptographic membership proof from enrollment policy |
 | 2026-11-28 | Construct the verifier through `Verifier::create()` returning `VerifierCreateResult` | Typed construction errors without throwing from a constructor |
+| 2026-11-28 | M3 node address = its `PublicKey`; mapping to network addresses lives inside `ZmqTransport` (M3 part C) | Keeps protocol and in-memory transport free of routing details |
+| 2026-11-28 | M3 messages are unauthenticated at the transport level; `SHARE` carries its own signature, and the final `CERT` is verified by `Verifier`. Enrollment credentials (Q2) stay deferred | The transport is a delivery mechanism; trust comes only from Ed25519 signatures |
 
 New decisions are appended here in the same commit as the change they describe.
 

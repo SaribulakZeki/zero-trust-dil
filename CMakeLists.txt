@@ -30,6 +30,8 @@ endif()
 add_library(ztm_core STATIC
     src/cert.cpp
     src/crypto.cpp
+    src/in_memory_transport.cpp
+    src/messages.cpp
     src/node.cpp
     src/verifier.cpp
 )
@@ -73,6 +75,22 @@ target_link_libraries(verifier_test PRIVATE
 )
 
 catch_discover_tests(verifier_test)
+
+add_executable(messages_test tests/messages_test.cpp)
+target_link_libraries(messages_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(messages_test)
+
+add_executable(in_memory_transport_test tests/in_memory_transport_test.cpp)
+target_link_libraries(in_memory_transport_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(in_memory_transport_test)
 
 add_executable(node_test tests/node_test.cpp)
 target_link_libraries(node_test PRIVATE

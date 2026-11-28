@@ -1,0 +1,247 @@
+#include "ztm/messages.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <variant>
+#include <vector>
+
+namespace {
+
+ztm::PublicKey patterned_key(std::uint8_t start)
+{
+    ztm::PublicKey key{};
+    for (std::size_t i = 0; i < key.size(); ++i) {
+        key[i] = static_cast<std::uint8_t>(start + i);
+    }
+    return key;
+}
+
+ztm::Signature patterned_signature(std::uint8_t start)
+{
+    ztm::Signature signature{};
+    for (std::size_t i = 0; i < signature.size(); ++i) {
+        signature[i] = static_cast<std::uint8_t>(start + i);
+    }
+    return signature;
+}
+
+ztm::Certificate sample_certificate()
+{
+    ztm::Certificate certificate;
+    certificate.subject = patterned_key(0x10);
+    certificate.epoch = 0x1122334455667788ULL;
+    certificate.sigs.push_back({patterned_key(0x20), patterned_signature(0x30)});
+    certificate.sigs.push_back({patterned_key(0x40), patterned_signature(0x50)});
+    return certificate;
+}
+
+ztm::Share sample_share()
+{
+    ztm::Share share;
+    share.subject = patterned_key(0x00);
+    share.epoch = 0x0102030405060708ULL;
+    share.signer_sig.signer = patterned_key(0x40);
+    share.signer_sig.sig = patterned_signature(0x60);
+    return share;
+}
+
+} // namespace
+
+TEST_CASE("JOIN_REQ has the documented byte layout", "[messages]")
+{
+    ztm::JoinReq request;
+    request.subject = patterned_key(0x00);
+    request.epoch = 0x0102030405060708ULL;
+
+    const auto bytes = ztm::encode_message(request);
+
+    REQUIRE(bytes.size() == 1 + 32 + 8);
+    REQUIRE(bytes[0] == 1);
+
+    for (std::size_t i = 0; i < request.subject.size(); ++i) {
+        REQUIRE(bytes[1 + i] == request.subject[i]);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        REQUIRE(bytes[33 + i] == static_cast<std::uint8_t>(i + 1));
+    }
+}
+
+TEST_CASE("SHARE has the documented byte layout", "[messages]")
+{
+    const auto share = sample_share();
+    const auto bytes = ztm::encode_message(share);
+
+    REQUIRE(bytes.size() == 1 + 32 + 8 + 32 + 64);
+    REQUIRE(bytes[0] == 2);
+
+    for (std::size_t i = 0; i < share.subject.size(); ++i) {
+        REQUIRE(bytes[1 + i] == share.subject[i]);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        REQUIRE(bytes[33 + i] == static_cast<std::uint8_t>(i + 1));
+    }
+    for (std::size_t i = 0; i < share.signer_sig.signer.size(); ++i) {
+        REQUIRE(bytes[41 + i] == share.signer_sig.signer[i]);
+    }
+    for (std::size_t i = 0; i < share.signer_sig.sig.size(); ++i) {
+        REQUIRE(bytes[73 + i] == share.signer_sig.sig[i]);
+    }
+}
+
+TEST_CASE("JOIN_REQ round trip", "[messages]")
+{
+    ztm::JoinReq request;
+    request.subject = patterned_key(0x11);
+    request.epoch = 0xaabbccddeeff0011ULL;
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(request));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::JoinReq>(decoded.message);
+    REQUIRE(value.subject == request.subject);
+    REQUIRE(value.epoch == request.epoch);
+}
+
+TEST_CASE("SHARE round trip", "[messages]")
+{
+    const auto share = sample_share();
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(share));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::Share>(decoded.message);
+    REQUIRE(value.subject == share.subject);
+    REQUIRE(value.epoch == share.epoch);
+    REQUIRE(value.signer_sig.signer == share.signer_sig.signer);
+    REQUIRE(value.signer_sig.sig == share.signer_sig.sig);
+}
+
+TEST_CASE("CERT round trip", "[messages]")
+{
+    const ztm::CertMsg message{sample_certificate()};
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(message));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::CertMsg>(decoded.message);
+    REQUIRE(value.certificate.subject == message.certificate.subject);
+    REQUIRE(value.certificate.epoch == message.certificate.epoch);
+    REQUIRE(value.certificate.sigs.size() == message.certificate.sigs.size());
+    for (std::size_t i = 0; i < message.certificate.sigs.size(); ++i) {
+        REQUIRE(value.certificate.sigs[i].signer == message.certificate.sigs[i].signer);
+        REQUIRE(value.certificate.sigs[i].sig == message.certificate.sigs[i].sig);
+    }
+}
+
+TEST_CASE("decode rejects empty input", "[messages]")
+{
+    const auto decoded = ztm::decode_message({});
+
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::empty_input);
+}
+
+TEST_CASE("decode rejects an unknown type", "[messages]")
+{
+    for (const std::uint8_t type : {0, 4, 255}) {
+        const auto decoded = ztm::decode_message({type});
+        REQUIRE_FALSE(decoded);
+        REQUIRE(decoded.error == ztm::MessageError::unknown_type);
+    }
+}
+
+TEST_CASE("decode rejects a truncated JOIN_REQ", "[messages]")
+{
+    ztm::JoinReq request;
+    request.subject = patterned_key(0x00);
+
+    auto bytes = ztm::encode_message(request);
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a JOIN_REQ", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::JoinReq{});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a truncated SHARE", "[messages]")
+{
+    auto bytes = ztm::encode_message(sample_share());
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a SHARE", "[messages]")
+{
+    auto bytes = ztm::encode_message(sample_share());
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a CERT with no payload", "[messages]")
+{
+    const auto decoded = ztm::decode_message({3});
+
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects a truncated CERT", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::CertMsg{sample_certificate()});
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a CERT", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::CertMsg{sample_certificate()});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a CERT with an unknown certificate version", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::CertMsg{sample_certificate()});
+    bytes[1] = 2;
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::invalid_certificate);
+}
+
+TEST_CASE("decode refuses an oversized certificate signature count", "[messages]")
+{
+    std::vector<std::uint8_t> bytes(1 + 43, 0);
+    bytes[0] = 3;
+    bytes[1] = 1;
+    bytes[42] = 0;
+    bytes[43] = static_cast<std::uint8_t>(ztm::MAX_SIGS + 1);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::invalid_certificate);
+}
