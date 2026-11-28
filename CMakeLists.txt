@@ -27,6 +27,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang|Clang|GNU")
     target_compile_options(ztm_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(ztm_core STATIC
+    src/crypto.cpp
+    src/node.cpp
+)
+target_include_directories(ztm_core PUBLIC include)
+target_link_libraries(ztm_core PUBLIC
+    ztm_warnings
+    PkgConfig::SODIUM
+)
+
 enable_testing()
 
 add_executable(smoke_test tests/smoke_test.cpp)
@@ -37,3 +47,19 @@ target_link_libraries(smoke_test PRIVATE
 )
 
 catch_discover_tests(smoke_test)
+
+add_executable(crypto_test tests/crypto_test.cpp)
+target_link_libraries(crypto_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(crypto_test)
+
+add_executable(node_test tests/node_test.cpp)
+target_link_libraries(node_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(node_test)
