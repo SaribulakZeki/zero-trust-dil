@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -39,6 +40,18 @@ std::optional<ztm::Envelope> receive_for(ztm::Transport& transport, int max_ms)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return std::nullopt;
+}
+
+std::vector<ztm::Envelope> drain_for(ztm::Transport& transport, int max_ms)
+{
+    std::vector<ztm::Envelope> envelopes;
+    for (int elapsed = 0; elapsed < max_ms; ++elapsed) {
+        if (auto envelope = transport.try_receive()) {
+            envelopes.push_back(std::move(*envelope));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return envelopes;
 }
 
 } // namespace
@@ -142,6 +155,128 @@ TEST_CASE("a ZeroMQ identity that is not 32 bytes is dropped", "[zmq]")
     REQUIRE(rogue.send(message, zmq::send_flags::none).has_value());
 
     REQUIRE_FALSE(receive_for(receiver, 500).has_value());
+}
+
+TEST_CASE("multipart frames cannot forge the router identity", "[zmq]")
+{
+    const auto sender_key = patterned_key(0x00);
+    const auto forged_key = patterned_key(0x40);
+    const auto receiver_key = patterned_key(0x80);
+
+    ztm::ZmqTransport receiver(receiver_key, kLoopback, {});
+
+    zmq::context_t context(1);
+    zmq::socket_t sender(context, zmq::socket_type::dealer);
+    sender.set(zmq::sockopt::linger, 0);
+    sender.set(zmq::sockopt::routing_id,
+               std::string(reinterpret_cast<const char*>(sender_key.data()), sender_key.size()));
+    sender.connect(receiver.bound_endpoint());
+
+    // Three frames: the second frame is another node's 32-byte key.
+    zmq::message_t first("one", 3);
+    REQUIRE(sender.send(first, zmq::send_flags::sndmore).has_value());
+    zmq::message_t forged(forged_key.data(), forged_key.size());
+    REQUIRE(sender.send(forged, zmq::send_flags::sndmore).has_value());
+    zmq::message_t last("three", 5);
+    REQUIRE(sender.send(last, zmq::send_flags::none).has_value());
+
+    // A well-formed message immediately after the malformed one.
+    const std::vector<std::uint8_t> ok_bytes{0x6f, 0x6b};
+    zmq::message_t valid(ok_bytes.data(), ok_bytes.size());
+    REQUIRE(sender.send(valid, zmq::send_flags::none).has_value());
+
+    const auto received = drain_for(receiver, 300);
+
+    REQUIRE(received.size() == 1);
+    REQUIRE(received[0].from == sender_key);
+    REQUIRE(received[0].bytes == ok_bytes);
+    for (const auto& envelope : received) {
+        REQUIRE(envelope.from != forged_key);
+    }
+}
+
+TEST_CASE("a malformed message does not hide the next valid message", "[zmq]")
+{
+    const auto good_key = patterned_key(0x00);
+    const auto receiver_key = patterned_key(0x80);
+
+    ztm::ZmqTransport receiver(receiver_key, kLoopback, {});
+
+    zmq::context_t context(1);
+
+    zmq::socket_t malformed(context, zmq::socket_type::dealer);
+    malformed.set(zmq::sockopt::linger, 0);
+    malformed.set(zmq::sockopt::routing_id, "abc");
+    malformed.connect(receiver.bound_endpoint());
+    zmq::message_t bad_first("bad", 3);
+    REQUIRE(malformed.send(bad_first, zmq::send_flags::sndmore).has_value());
+    zmq::message_t bad_last("last", 4);
+    REQUIRE(malformed.send(bad_last, zmq::send_flags::none).has_value());
+
+    zmq::socket_t good(context, zmq::socket_type::dealer);
+    good.set(zmq::sockopt::linger, 0);
+    good.set(zmq::sockopt::routing_id,
+             std::string(reinterpret_cast<const char*>(good_key.data()), good_key.size()));
+    good.connect(receiver.bound_endpoint());
+    const std::vector<std::uint8_t> ok_bytes{0x6f, 0x6b};
+    zmq::message_t valid(ok_bytes.data(), ok_bytes.size());
+    REQUIRE(good.send(valid, zmq::send_flags::none).has_value());
+
+    const auto received = drain_for(receiver, 300);
+
+    REQUIRE(received.size() == 1);
+    REQUIRE(received[0].from == good_key);
+    REQUIRE(received[0].bytes == ok_bytes);
+}
+
+TEST_CASE("a multipart reply toward a DEALER is dropped without desynchronizing", "[zmq]")
+{
+    const auto local_key = patterned_key(0x00);
+    const auto peer_key = patterned_key(0x40);
+
+    zmq::context_t context(1);
+    zmq::socket_t router(context, zmq::socket_type::router);
+    router.set(zmq::sockopt::linger, 0);
+    router.bind("tcp://127.0.0.1:*");
+    const auto endpoint = router.get(zmq::sockopt::last_endpoint);
+
+    ztm::ZmqTransport local(local_key, kLoopback, {{peer_key, endpoint}});
+
+    // Wait until the ROUTER has seen the DEALER's identity.
+    bool connected = false;
+    for (int elapsed = 0; elapsed < 2000 && !connected; ++elapsed) {
+        if (local.send(peer_key, {0x01})) {
+            zmq::message_t identity;
+            if (router.recv(identity, zmq::recv_flags::dontwait)) {
+                zmq::message_t payload;
+                REQUIRE(router.recv(payload, zmq::recv_flags::dontwait));
+                connected = true;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(connected);
+
+    // A multipart reply must be drained and dropped as a whole.
+    zmq::message_t identity(local_key.data(), local_key.size());
+    REQUIRE(router.send(identity, zmq::send_flags::sndmore).has_value());
+    zmq::message_t first("first", 5);
+    REQUIRE(router.send(first, zmq::send_flags::sndmore).has_value());
+    zmq::message_t second("second", 6);
+    REQUIRE(router.send(second, zmq::send_flags::none).has_value());
+
+    // A well-formed reply immediately after it.
+    zmq::message_t identity2(local_key.data(), local_key.size());
+    REQUIRE(router.send(identity2, zmq::send_flags::sndmore).has_value());
+    const std::vector<std::uint8_t> ok_bytes{0x6f, 0x6b};
+    zmq::message_t valid(ok_bytes.data(), ok_bytes.size());
+    REQUIRE(router.send(valid, zmq::send_flags::none).has_value());
+
+    const auto received = drain_for(local, 300);
+
+    REQUIRE(received.size() == 1);
+    REQUIRE(received[0].from == peer_key);
+    REQUIRE(received[0].bytes == ok_bytes);
 }
 
 TEST_CASE("a joiner and three members complete a join over ZeroMQ", "[zmq][join]")

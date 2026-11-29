@@ -18,6 +18,20 @@ bool has_flag(short revents, short flag)
     return (revents & flag) != 0;
 }
 
+// Consumes frames until the current multipart message ends. `frame` holds the
+// last frame read; returns false if the next frame could not be read.
+bool drain_remaining(zmq::socket_t& socket, zmq::message_t& frame)
+{
+    while (frame.more()) {
+        zmq::message_t next;
+        if (!socket.recv(next, zmq::recv_flags::dontwait)) {
+            return false;
+        }
+        frame = std::move(next);
+    }
+    return true;
+}
+
 } // namespace
 
 ZmqTransport::ZmqTransport(PublicKey self, std::string listen_endpoint, PeerTable peers)
@@ -101,32 +115,38 @@ bool ZmqTransport::send_via_router(const PublicKey& to,
 
 std::optional<Envelope> ZmqTransport::try_receive()
 {
-    std::vector<zmq::pollitem_t> items;
-    items.reserve(1 + dealers_.size());
-    items.push_back(zmq::pollitem_t{router_.handle(), 0, ZMQ_POLLIN, 0});
-    for (auto& entry : dealers_) {
-        items.push_back(zmq::pollitem_t{entry.second.handle(), 0, ZMQ_POLLIN, 0});
-    }
+    constexpr int kMaxAttempts = 64;
 
-    const int ready = zmq_poll(items.data(), static_cast<int>(items.size()), 0);
-    if (ready <= 0) {
-        return std::nullopt;
-    }
-
-    if (has_flag(items[0].revents, ZMQ_POLLIN)) {
-        if (auto envelope = receive_router()) {
-            return envelope;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+        std::vector<zmq::pollitem_t> items;
+        items.reserve(1 + dealers_.size());
+        items.push_back(zmq::pollitem_t{router_.handle(), 0, ZMQ_POLLIN, 0});
+        for (auto& entry : dealers_) {
+            items.push_back(zmq::pollitem_t{entry.second.handle(), 0, ZMQ_POLLIN, 0});
         }
-    }
 
-    std::size_t index = 1;
-    for (auto& entry : dealers_) {
-        if (has_flag(items[index].revents, ZMQ_POLLIN)) {
-            if (auto envelope = receive_dealer(entry.first, entry.second)) {
+        const int ready = zmq_poll(items.data(), static_cast<int>(items.size()), 0);
+        if (ready <= 0) {
+            return std::nullopt;
+        }
+
+        if (has_flag(items[0].revents, ZMQ_POLLIN)) {
+            if (auto envelope = receive_router()) {
                 return envelope;
             }
+            continue;
         }
-        ++index;
+
+        std::size_t index = 1;
+        for (auto& entry : dealers_) {
+            if (has_flag(items[index].revents, ZMQ_POLLIN)) {
+                if (auto envelope = receive_dealer(entry.first, entry.second)) {
+                    return envelope;
+                }
+                break;
+            }
+            ++index;
+        }
     }
     return std::nullopt;
 }
@@ -139,8 +159,21 @@ std::optional<Envelope> ZmqTransport::receive_router()
             return std::nullopt;
         }
 
+        // A ROUTER message is exactly [identity][data]. Without a continuation
+        // on the identity frame there is no data frame to consume.
+        if (!identity.more()) {
+            return std::nullopt;
+        }
+
         zmq::message_t message;
         if (!router_.recv(message, zmq::recv_flags::dontwait)) {
+            return std::nullopt;
+        }
+
+        // Extra frames mean the peer sent a multipart payload. Drain the rest
+        // so later frames cannot be mistaken for identity/data.
+        if (message.more()) {
+            drain_remaining(router_, message);
             return std::nullopt;
         }
 
@@ -164,6 +197,12 @@ std::optional<Envelope> ZmqTransport::receive_dealer(const PublicKey& from,
     try {
         zmq::message_t message;
         if (!dealer.recv(message, zmq::recv_flags::dontwait)) {
+            return std::nullopt;
+        }
+
+        // A DEALER message must be exactly one frame.
+        if (message.more()) {
+            drain_remaining(dealer, message);
             return std::nullopt;
         }
 
