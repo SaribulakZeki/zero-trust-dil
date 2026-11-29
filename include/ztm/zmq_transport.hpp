@@ -25,6 +25,11 @@ public:
     // libzmq and the peer is disconnected.
     static constexpr std::size_t kMaxMessageBytes = 64 * 1024;
 
+    // Bounded memory: at most this many distinct ROUTER identities are
+    // remembered for reply routing. A new identity beyond the cap can still
+    // send, but this node cannot reply to it through the ROUTER.
+    static constexpr std::size_t kMaxSeenRouterIdentities = 1024;
+
     // Throws std::runtime_error if a socket cannot be configured or bound.
     ZmqTransport(PublicKey self, std::string listen_endpoint, PeerTable peers);
 

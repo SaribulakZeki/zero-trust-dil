@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: documentation skeleton.** No source code exists yet. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -69,21 +69,34 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --pre
 
 On Linux, use the same commands with the distribution packages for libsodium, ZeroMQ, and cppzmq.
 
-> These commands describe the intended build. They work from milestone 1 onward; today the repository contains documentation only.
+> The library and tests build from M1 onward; M3 adds the real ZeroMQ transport and the `apps/` process entry points.
 
 ## Running a local network
 
-Planned CLI (milestone 3):
+Provision 5 members with threshold 3 and 3 joiner credentials:
 
 ```sh
-./build/bin/ztm-node --id node1 --listen tcp://127.0.0.1:5551 --t 3 --members members.json
+./build/bin/ztm_provision /tmp/ztm-net 5 3 25000 3
 ```
 
-`--members` seeds the genesis trust root and the known member set. Start 3–5 node processes, then submit a join request:
+This writes `member_<i>.key`, `joiner_<j>.key` (mode `0600`), and `network.conf` (`threshold`, `epoch`, `member <pubkey> <endpoint>`, `allow <pubkey>`).
+
+Start each member in its own process:
 
 ```sh
-./build/bin/ztm-node join --id node6 --connect tcp://127.0.0.1:5551 --credential creds/node6.json
+./build/bin/ztm_node --role member --key /tmp/ztm-net/member_0.key --network /tmp/ztm-net/network.conf
+# ... repeat for member_1 .. member_4
 ```
+
+Then run a joiner:
+
+```sh
+./build/bin/ztm_node --role joiner --key /tmp/ztm-net/joiner_0.key --network /tmp/ztm-net/network.conf
+```
+
+The joiner exits `0` after printing `joined shares=<n>` and exits `1` after printing `failed retries=<n>`. Members run until `SIGINT`/`SIGTERM` and log each admitted certificate as `admitted <subject-prefix> signers=<n>`.
+
+Retry flags: `--timeout-ms` (default 500), `--max-retries` (3), `--backoff` (2), `--max-timeout-ms` (3000), and `--jitter-seed` (0). Jitter is fixed at 100 permille. `--listen` overrides a member's bind endpoint; joiners always bind an ephemeral loopback port.
 
 ## Evaluation
 
@@ -115,17 +128,18 @@ Every run is driven by a seeded RNG and writes a CSV plus a JSON config to `resu
 │   ├── THREAT_MODEL.md
 │   └── ARCHITECTURE.md
 ├── include/ztm/        # public headers
-├── src/                # library and node implementation
-├── tests/              # Catch2 unit and integration tests
+├── src/                # library implementation
+├── apps/               # ztm_provision, ztm_node, and the app-only SystemClock
+├── tests/              # Catch2 unit tests and tests/e2e.sh
 ├── experiments/        # experiment drivers
 └── results/            # generated CSV/plots (git-ignored except summaries)
 ```
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation precedence, partition merge.
-- Integration tests: 3–5 real node processes over ZeroMQ, including loss and partition scenarios through `FaultyTransport`.
-- All tests must be deterministic; no sleeps in unit tests.
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, and transport framing.
+- Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
+- Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
 ## Scope and limitations
 

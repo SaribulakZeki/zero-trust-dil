@@ -141,3 +141,21 @@ target_link_libraries(node_test PRIVATE
 )
 
 catch_discover_tests(node_test)
+
+add_executable(ztm_provision apps/ztm_provision.cpp)
+target_link_libraries(ztm_provision PRIVATE ztm_core)
+
+add_executable(ztm_node apps/ztm_node.cpp)
+target_link_libraries(ztm_node PRIVATE ztm_core)
+target_include_directories(ztm_node PRIVATE apps)
+
+set_target_properties(ztm_provision ztm_node PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+
+add_test(NAME e2e_join
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e.sh"
+            "$<TARGET_FILE:ztm_provision>"
+            "$<TARGET_FILE:ztm_node>"
+)
+set_tests_properties(e2e_join PROPERTIES TIMEOUT 120)

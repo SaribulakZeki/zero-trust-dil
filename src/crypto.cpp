@@ -66,6 +66,61 @@ KeyPair generate_keypair()
     return keypair;
 }
 
+KeyPair keypair_from_secret_key(
+    const std::array<std::uint8_t, crypto_sign_SECRETKEYBYTES>& secret_key)
+{
+    ensure_initialized();
+
+    KeyPair keypair;
+    if (crypto_sign_seed_keypair(keypair.public_key.data(),
+                                 keypair.secret_key.bytes_.data(),
+                                 secret_key.data()) != 0) {
+        throw std::runtime_error("libsodium key derivation failed");
+    }
+
+    // The seed must reproduce both halves of the supplied secret key.
+    if (sodium_memcmp(keypair.secret_key.bytes_.data(),
+                      secret_key.data(),
+                      secret_key.size()) != 0) {
+        sodium_memzero(keypair.secret_key.bytes_.data(), keypair.secret_key.bytes_.size());
+        throw std::invalid_argument("secret key is not a valid Ed25519 secret key");
+    }
+    return keypair;
+}
+
+std::string to_hex(const std::uint8_t* data, std::size_t size)
+{
+    ensure_initialized();
+
+    std::vector<char> buffer(size * 2 + 1, '\0');
+    sodium_bin2hex(buffer.data(), buffer.size(), data, size);
+    std::string result(buffer.data(), size * 2);
+    sodium_memzero(buffer.data(), buffer.size());
+    return result;
+}
+
+bool from_hex(const std::string& text, std::uint8_t* out, std::size_t out_size)
+{
+    ensure_initialized();
+
+    if (out == nullptr && out_size != 0) {
+        return false;
+    }
+
+    std::size_t decoded = 0;
+    const char* end = nullptr;
+    if (sodium_hex2bin(out,
+                       out_size,
+                       text.c_str(),
+                       text.size(),
+                       nullptr,
+                       &decoded,
+                       &end) != 0) {
+        return false;
+    }
+    return end == text.c_str() + text.size() && decoded == out_size;
+}
+
 SignResult sign(const SecretKey& secret_key,
                 const std::uint8_t* message,
                 std::size_t message_size)

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <sodium.h>
@@ -27,6 +28,8 @@ public:
 private:
     friend struct KeyPair;
     friend KeyPair generate_keypair();
+    friend KeyPair keypair_from_secret_key(
+        const std::array<std::uint8_t, crypto_sign_SECRETKEYBYTES>& secret_key);
 
     SecretKey() = default;
 
@@ -65,6 +68,17 @@ struct VerifyResult {
 };
 
 KeyPair generate_keypair();
+
+// Rebuilds a key pair from a 64-byte libsodium Ed25519 secret key
+// (seed || public key). Throws std::invalid_argument when the two halves do
+// not form a consistent key. The caller still owns and must wipe its input.
+KeyPair keypair_from_secret_key(
+    const std::array<std::uint8_t, crypto_sign_SECRETKEYBYTES>& secret_key);
+
+// Hex encoding/decoding through libsodium. `from_hex` returns false unless the
+// whole input decodes to exactly `out_size` bytes.
+std::string to_hex(const std::uint8_t* data, std::size_t size);
+bool from_hex(const std::string& text, std::uint8_t* out, std::size_t out_size);
 
 SignResult sign(const SecretKey& secret_key,
                 const std::uint8_t* message,

@@ -42,6 +42,18 @@ std::optional<ztm::Envelope> receive_for(ztm::Transport& transport, int max_ms)
     return std::nullopt;
 }
 
+ztm::PublicKey indexed_key(std::size_t index)
+{
+    ztm::PublicKey key{};
+    for (std::size_t byte = 0; byte < key.size(); ++byte) {
+        key[byte] = static_cast<std::uint8_t>(0x5a + byte);
+    }
+    for (std::size_t byte = 0; byte < sizeof(index) && byte < key.size(); ++byte) {
+        key[byte] = static_cast<std::uint8_t>((index >> (8 * byte)) & 0xff);
+    }
+    return key;
+}
+
 std::vector<ztm::Envelope> drain_for(ztm::Transport& transport, int max_ms)
 {
     std::vector<ztm::Envelope> envelopes;
@@ -155,6 +167,48 @@ TEST_CASE("a ZeroMQ identity that is not 32 bytes is dropped", "[zmq]")
     REQUIRE(rogue.send(message, zmq::send_flags::none).has_value());
 
     REQUIRE_FALSE(receive_for(receiver, 500).has_value());
+}
+
+TEST_CASE("the router identity table is capped at 1024", "[zmq][slow]")
+{
+    const auto receiver_key = patterned_key(0x80);
+    ztm::ZmqTransport receiver(receiver_key, kLoopback, {});
+
+    zmq::context_t context(1);
+
+    const auto send_identity = [&](const ztm::PublicKey& key) {
+        zmq::socket_t dealer(context, zmq::socket_type::dealer);
+        dealer.set(zmq::sockopt::linger, 0);
+        dealer.set(zmq::sockopt::routing_id,
+                   std::string(reinterpret_cast<const char*>(key.data()), key.size()));
+        dealer.connect(receiver.bound_endpoint());
+
+        zmq::message_t message("x", 1);
+        REQUIRE(dealer.send(message, zmq::send_flags::none).has_value());
+
+        for (int elapsed = 0; elapsed < 500; ++elapsed) {
+            if (auto envelope = receiver.try_receive()) {
+                REQUIRE(envelope->from == key);
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        FAIL("timed out waiting for an identity message");
+    };
+
+    for (std::size_t i = 0; i < ztm::ZmqTransport::kMaxSeenRouterIdentities; ++i) {
+        send_identity(indexed_key(i));
+    }
+
+    // Every identity that fit in the table has a reply path.
+    REQUIRE(receiver.send(indexed_key(0), {0x01}));
+    REQUIRE(receiver.send(indexed_key(ztm::ZmqTransport::kMaxSeenRouterIdentities - 1),
+                          {0x01}));
+
+    // The 1025th identity is delivered but not stored.
+    send_identity(indexed_key(ztm::ZmqTransport::kMaxSeenRouterIdentities));
+    REQUIRE_FALSE(receiver.send(indexed_key(ztm::ZmqTransport::kMaxSeenRouterIdentities),
+                                {0x01}));
 }
 
 TEST_CASE("multipart frames cannot forge the router identity", "[zmq]")

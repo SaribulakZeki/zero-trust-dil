@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstdint>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -102,4 +104,47 @@ TEST_CASE("empty message can be signed and verified", "[crypto]")
         ztm::verify(keypair.public_key, message, signed_message.signature);
     REQUIRE(verification.verified);
     REQUIRE(verification.error == ztm::CryptoError::none);
+}
+
+TEST_CASE("a key pair can be rebuilt from its secret key", "[crypto]")
+{
+    const auto original = ztm::generate_keypair();
+    const auto loaded = ztm::keypair_from_secret_key(original.secret_key.bytes());
+
+    REQUIRE(loaded.public_key == original.public_key);
+    REQUIRE(loaded.secret_key.bytes() == original.secret_key.bytes());
+
+    const auto message = sample_message();
+    const auto signed_message = ztm::sign(loaded.secret_key, message);
+    REQUIRE(signed_message.error == ztm::CryptoError::none);
+    REQUIRE(ztm::verify(loaded.public_key, message, signed_message.signature).verified);
+}
+
+TEST_CASE("an inconsistent secret key is rejected", "[crypto]")
+{
+    const auto original = ztm::generate_keypair();
+    auto corrupted = original.secret_key.bytes();
+    corrupted.back() ^= 0x01;
+
+    REQUIRE_THROWS_AS(ztm::keypair_from_secret_key(corrupted), std::invalid_argument);
+}
+
+TEST_CASE("hex helpers round-trip and reject malformed input", "[crypto]")
+{
+    const std::array<std::uint8_t, 4> bytes{0x00, 0x0f, 0xa5, 0xff};
+    const auto hex = ztm::to_hex(bytes.data(), bytes.size());
+    REQUIRE(hex == "000fa5ff");
+
+    std::array<std::uint8_t, 4> decoded{};
+    REQUIRE(ztm::from_hex(hex, decoded.data(), decoded.size()));
+    REQUIRE(decoded == bytes);
+
+    std::array<std::uint8_t, 4> too_short{};
+    REQUIRE_FALSE(ztm::from_hex("000f", too_short.data(), too_short.size()));
+
+    std::array<std::uint8_t, 4> bad_character{};
+    REQUIRE_FALSE(ztm::from_hex("000fa5fg", bad_character.data(), bad_character.size()));
+
+    std::array<std::uint8_t, 4> trailing{};
+    REQUIRE_FALSE(ztm::from_hex("000fa5ff00", trailing.data(), trailing.size()));
 }

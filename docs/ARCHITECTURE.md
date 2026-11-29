@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: design skeleton.** No source code exists yet. Component and interface names are proposals; [PLAN.md](../PLAN.md) tracks what is implemented.
+> **Status: research prototype.** M1–M3 are implemented; [PLAN.md](../PLAN.md) tracks what is done and what remains.
 
 ## 1. Goals and principles
 
@@ -40,6 +40,9 @@
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
 | `ZmqTransport` | ZeroMQ implementation: one bound ROUTER plus one DEALER per configured peer; brokerless. |
 | `InMemoryTransport` | Loopback transport for unit tests. |
+| `Provisioner` | `ztm_provision`: generates member/joiner key files and a line-based `network.conf`. |
+| `ztm_node` | Process entry point: member loop until `SIGINT`/`SIGTERM`, or joiner loop that exits `0`/`1`. |
+| `SystemClock` | App-only monotonic clock; protocol code still uses the injected `Clock`. |
 | `FaultyTransport` | Decorator that injects loss, delay, jitter, and partitions deterministically. |
 | Experiment harness | Orchestrates runs, collects metrics, writes CSV/JSON artifacts. |
 
@@ -180,6 +183,8 @@ Merge is an idempotent set union with **revocation precedence**. It does not use
 
 **ZeroMQ identity is a routing hint, not a cryptographic identity.** The Ed25519 public key is the identity; signatures are verified regardless of the transport-level peer ID.
 
+The transport remembers at most 1024 distinct ROUTER identities for replies. A new identity beyond the cap is still delivered, but the node has no reply path to it; this bounds memory against identity-table flooding.
+
 `InMemoryTransport` connects nodes in-process for fast deterministic unit tests.
 
 ## 10. FaultyTransport
@@ -209,6 +214,7 @@ A determinism test replays the same seed/config/message schedule and asserts byt
 - One event loop per node process; timers are driven by the transport poll timeout.
 - Protocol state is owned by the node and mutated on its event loop, avoiding locks in the core logic.
 - Timeouts use a monotonic clock; no protocol decision reads wall-clock time.
+- `SystemClock` and the short event-loop sleep live only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls.
 - Experiments orchestrate processes from the harness and record the schedule, seed, and binary revision.
 
 ## 12. Proposed module layout
@@ -232,7 +238,8 @@ include/ztm/
     └── faulty_transport.hpp
 
 src/                        # implementations
-tests/                      # Catch2 unit + integration tests
+apps/                       # ztm_provision, ztm_node, SystemClock
+tests/                      # Catch2 unit tests and tests/e2e.sh
 experiments/                # experiment drivers and plotting scripts
 results/                    # generated CSV/JSON/plots
 ```

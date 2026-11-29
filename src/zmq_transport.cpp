@@ -184,7 +184,9 @@ std::optional<Envelope> ZmqTransport::receive_router()
         Envelope envelope;
         std::memcpy(envelope.from.data(), identity.data(), self_.size());
         envelope.bytes = message_bytes(message);
-        seen_router_identities_.insert(envelope.from);
+        if (seen_router_identities_.size() < kMaxSeenRouterIdentities) {
+            seen_router_identities_.insert(envelope.from);
+        }
         return envelope;
     } catch (const zmq::error_t&) {
         return std::nullopt;

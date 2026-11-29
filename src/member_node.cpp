@@ -56,6 +56,12 @@ void MemberNode::handle(const Envelope& envelope)
 
 void MemberNode::handle_join_req(const Envelope& envelope, const JoinReq& request)
 {
+    // Reply only to the key that is actually joining. Without this check a
+    // sender could make us sign for an allowlisted subject and deliver the
+    // share to a third party.
+    if (envelope.from != request.subject) {
+        return;
+    }
     if (allowlist_.find(request.subject) == allowlist_.end()) {
         return;
     }

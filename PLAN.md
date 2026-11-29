@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-11-29
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), and M3 part C2a adds libzmq/cppzmq discovery, `ZmqTransport` (one ROUTER plus one DEALER per configured peer, 32-byte identity check, 64 KiB inbound cap, linger 0), and a `max_timeout_ms` cap with saturating retry arithmetic. Real-socket tests cover two/three transports in one process, unknown destinations, oversized messages, non-32-byte identities, and a 3-member join with `t=2`. CTest passes 81/81.
-- In progress: M3 remaining — node CLI and the 3–5 process end-to-end run. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is now in CMake and verified on macOS).
-- Next step: add the node CLI (id, listen address, threshold, genesis/member file) and run a multi-process join.
-- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` has no hidden defaults and now requires `max_timeout_ms >= initial_timeout_ms`. M3 part C2a changes are not committed. No node CLI or revocation code exists yet; no wall-clock API or `std::thread` appears in `src/` or `include/`.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 81/81 passing).
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), and M3 part C2a adds libzmq/cppzmq discovery, `ZmqTransport` (one ROUTER plus one DEALER per configured peer, 32-byte identity check, 64 KiB inbound cap, linger 0), and a `max_timeout_ms` cap with saturating retry arithmetic. The framing fix (`ea03581`) rejects multipart identity forgery. M3 part C2b adds `apps/ztm_provision.cpp`, `apps/ztm_node.cpp`, `apps/system_clock.hpp`, the source-binding check in `MemberNode`, the 1024-entry ROUTER identity cap, and `tests/e2e.sh` (5 members, `t=3`; 5 members → joiner 0, 4 members → joiner 1, 2 members → joiner 2 fails). CTest passes 90/90.
+- In progress: none for M3. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is verified on macOS).
+- Next step: verify the build on Linux, then start M4 (`FaultyTransport` and the first experiment).
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` has no hidden defaults and requires `max_timeout_ms >= initial_timeout_ms`. `SystemClock` lives only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls. `ZmqTransport` remembers at most 1024 ROUTER identities, so a new identity beyond the cap can send but gets no reply path. M3 part C2b changes are not committed.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 90/90 passing).
 
 ## Milestones
 
@@ -62,13 +62,13 @@ Update this section at the end of every session.
 ### M3 — Join protocol over local ZeroMQ
 
 - [x] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
-- [x] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — real-socket tests in one process; multi-process run still pending
+- [x] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — real-socket tests and a multi-process e2e
 - [x] `InMemoryTransport` for fast tests
 - [x] Join state machine (`MemberNode`/`Joiner`) over `InMemoryTransport`
-- [ ] Node CLI: id, listen address, threshold, genesis/member file
+- [x] Node CLI: role, key file, network file, optional listen address
 - [x] Timeouts, bounded retries, jittered backoff, idempotent shares
-- [ ] 3–5 node processes join a legitimate node end to end
-- [ ] Integration test: happy path and one member offline
+- [x] 3–5 node processes join a legitimate node end to end
+- [x] Integration test: happy path, one member offline, and below-threshold failure
 
 **Acceptance:** a new node joins a local 5-node network with `t=3`; logs show `t` distinct shares and a verified certificate on every node.
 
@@ -142,6 +142,9 @@ Update this section at the end of every session.
 | 2026-11-28 | Retry parameters live in an explicit `RetryPolicy` struct with no hidden defaults in protocol code (partially answers Q7; concrete default values are chosen in config) | Callers must state their timing policy; experiments stay reproducible |
 | 2026-11-29 | `ZmqTransport`: every node binds one ROUTER and connects one DEALER per peer in a configured peer table (`PublicKey` -> endpoint); no broker; the DEALER identity is the node's `PublicKey`. Peers remain unauthenticated; trust comes only from signatures | Keeps routing local and explicit while preserving signature-based trust |
 | 2026-11-29 | `RetryPolicy` gets a `max_timeout_ms` cap so backoff cannot overflow; multiplication saturates instead of wrapping | Bounded, reproducible retry schedules even with hostile config values |
+| 2026-11-29 | Real-process runs use a `SystemClock` that lives only under `apps/`; `src/` and `include/` stay free of wall-clock calls | Keeps protocol logic deterministic and testable while still allowing a real event loop |
+| 2026-11-29 | `MemberNode` answers a `JOIN_REQ` only when `envelope.from == request.subject`, so the reply cannot be redirected to a third party | Prevents a sender from making a member sign for one key and deliver the share to another |
+| 2026-11-29 | `ZmqTransport` keeps at most 1024 seen ROUTER identities; beyond that, new identities can send but get no reply path (documented limitation) | Bounds memory against identity-table flooding while preserving inbound delivery |
 
 New decisions are appended here in the same commit as the change they describe.
 

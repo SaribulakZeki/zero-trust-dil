@@ -564,3 +564,53 @@ TEST_CASE("a joiner stops sending after it joins", "[retry]")
     REQUIRE(net.joiner->step() == 0);
     REQUIRE(net.joiner_sender->sends().size() == sends_at_join);
 }
+
+TEST_CASE("a JOIN_REQ whose source is not the subject gets no SHARE", "[join][security]")
+{
+    constexpr std::uint64_t epoch = 10;
+    ztm::InMemoryHub hub;
+
+    auto member_keypair = ztm::generate_keypair();
+    const auto member_key = member_keypair.public_key;
+    ztm::InMemoryTransport member_transport(hub, member_key);
+
+    auto subject_keypair = ztm::generate_keypair();
+    const auto subject = subject_keypair.public_key;
+    ztm::InMemoryTransport subject_transport(hub, subject);
+
+    auto injector_keypair = ztm::generate_keypair();
+    const auto injector = injector_keypair.public_key;
+    ztm::InMemoryTransport injector_transport(hub, injector);
+
+    auto verifier = ztm::Verifier::create({member_key}, 1, epoch);
+    REQUIRE(verifier);
+
+    ztm::MemberNode member(
+        ztm::Node(std::move(member_keypair)),
+        member_transport,
+        std::move(*verifier.verifier),
+        std::set<ztm::PublicKey>{subject});
+
+    const auto request = ztm::encode_message(ztm::JoinReq{subject, epoch});
+
+    // A third party sends a request that names the allowlisted subject.
+    REQUIRE(injector_transport.send(member_key, request));
+    REQUIRE(member.step() == 1);
+
+    // The share must not be delivered to the third party or to anyone else.
+    REQUIRE_FALSE(injector_transport.try_receive().has_value());
+    REQUIRE_FALSE(subject_transport.try_receive().has_value());
+
+    // The real subject is still served.
+    REQUIRE(subject_transport.send(member_key, request));
+    REQUIRE(member.step() == 1);
+
+    const auto reply = subject_transport.try_receive();
+    REQUIRE(reply.has_value());
+    const auto decoded = ztm::decode_message(reply->bytes);
+    REQUIRE(decoded);
+    const auto& share = std::get<ztm::Share>(decoded.message);
+    REQUIRE(share.subject == subject);
+    REQUIRE(share.epoch == epoch);
+    REQUIRE(share.signer_sig.signer == member_key);
+}
