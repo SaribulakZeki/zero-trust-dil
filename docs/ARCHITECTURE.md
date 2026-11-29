@@ -38,7 +38,7 @@
 | `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries. |
 | `RevocationProtocol` | `REVOKE_REQ → SHARE → REVOCATION` exchange and broadcast. |
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
-| `ZmqTransport` | ZeroMQ ROUTER/DEALER implementation; brokerless, one socket per node. |
+| `ZmqTransport` | ZeroMQ implementation: one bound ROUTER plus one DEALER per configured peer; brokerless. |
 | `InMemoryTransport` | Loopback transport for unit tests. |
 | `FaultyTransport` | Decorator that injects loss, delay, jitter, and partitions deterministically. |
 | Experiment harness | Orchestrates runs, collects metrics, writes CSV/JSON artifacts. |
@@ -176,7 +176,7 @@ Merge is an idempotent set union with **revocation precedence**. It does not use
 - `receive(timeout)` returning `(PeerId, bytes)` or a timeout result
 - peer up/down notifications
 
-`ZmqTransport` uses ZeroMQ `ROUTER`/`DEALER` sockets with no broker. One socket per node accepts connections from peers. Message framing keeps the routing identity separate from the payload.
+`ZmqTransport` uses ZeroMQ `ROUTER`/`DEALER` sockets with no broker. Each node binds one `ROUTER` and connects one `DEALER` per peer from a configured `PublicKey` -> endpoint table. The `DEALER` identity is the node's 32-byte `PublicKey`; inbound frames whose identity is not exactly 32 bytes are dropped. Message framing keeps the routing identity separate from the payload.
 
 **ZeroMQ identity is a routing hint, not a cryptographic identity.** The Ed25519 public key is the identity; signatures are verified regardless of the transport-level peer ID.
 

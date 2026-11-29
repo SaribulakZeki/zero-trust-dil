@@ -27,7 +27,8 @@ enum class JoinState {
 class Joiner {
 public:
     // Throws std::invalid_argument unless 1 <= threshold <= members.size() and
-    // the retry policy is usable (positive timeouts, jitter <= 1000 permille).
+    // the retry policy is usable (positive timeouts, max >= initial, jitter
+    // <= 1000 permille).
     Joiner(Node node,
            Transport& transport,
            std::set<PublicKey> members,

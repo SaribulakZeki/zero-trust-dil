@@ -13,12 +13,12 @@ This file is the **single source of truth** for project progress. Work may move 
 
 Update this section at the end of every session.
 
-- Last session: 2026-11-28
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), and M3 parts A, B and C1 add canonical `JOIN_REQ`/`SHARE`/`CERT` messages, the `Transport`/`Envelope` interface, the deterministic `InMemoryHub`/`InMemoryTransport`, the join state machine, and injectable virtual-time retries. `Joiner` now has `JoinState {joining, joined, failed}`, schedules its first deadline in `start()`, resends only to members without valid shares, applies integer backoff plus seeded jitter, and stops sending once joined or after `max_retries`. CTest passes 73/73.
-- In progress: M3 remaining — `ZmqTransport`, node CLI, and the 3–5 process end-to-end run. M1 remaining — ZeroMQ/cppzmq discovery and Linux build verification.
-- Next step: add ZeroMQ/cppzmq discovery and `ZmqTransport` (M3 part C) behind the existing `Transport` interface.
-- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1 and Q2 stay open for their deferred parts; Q3 and Q5 also remain open. `RetryPolicy` has no hidden defaults, so concrete timing values remain a config choice (Q7 partially open). M3 part C1 changes are not committed. No ZeroMQ, threads, CLI, or revocation code exists yet; no wall-clock API appears in `src/` or `include/`.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 73/73 passing).
+- Last session: 2026-11-29
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), and M3 part C2a adds libzmq/cppzmq discovery, `ZmqTransport` (one ROUTER plus one DEALER per configured peer, 32-byte identity check, 64 KiB inbound cap, linger 0), and a `max_timeout_ms` cap with saturating retry arithmetic. Real-socket tests cover two/three transports in one process, unknown destinations, oversized messages, non-32-byte identities, and a 3-member join with `t=2`. CTest passes 81/81.
+- In progress: M3 remaining — node CLI and the 3–5 process end-to-end run. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is now in CMake and verified on macOS).
+- Next step: add the node CLI (id, listen address, threshold, genesis/member file) and run a multi-process join.
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` has no hidden defaults and now requires `max_timeout_ms >= initial_timeout_ms`. M3 part C2a changes are not committed. No node CLI or revocation code exists yet; no wall-clock API or `std::thread` appears in `src/` or `include/`.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 81/81 passing).
 
 ## Milestones
 
@@ -62,7 +62,7 @@ Update this section at the end of every session.
 ### M3 — Join protocol over local ZeroMQ
 
 - [x] `JOIN_REQ`, `SHARE`, and `CERT` messages with canonical encoding
-- [ ] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — `Transport` done; `ZmqTransport` pending
+- [x] `Transport` interface + `ZmqTransport` (ROUTER/DEALER, no broker) — real-socket tests in one process; multi-process run still pending
 - [x] `InMemoryTransport` for fast tests
 - [x] Join state machine (`MemberNode`/`Joiner`) over `InMemoryTransport`
 - [ ] Node CLI: id, listen address, threshold, genesis/member file
@@ -140,6 +140,8 @@ Update this section at the end of every session.
 | 2026-11-28 | `Joiner` validates its threshold in the constructor and throws `std::invalid_argument`; invalid threshold is a configuration error, unlike runtime certificate rejection | Fails fast at startup instead of carrying a permanently unusable joiner |
 | 2026-11-28 | Protocol timers use an injected virtual clock (`Clock` interface); no wall-clock calls in protocol code. Closes Q8 for protocol logic; `FaultyTransport` follows the same clock | Deterministic tests and identical schedules on every platform |
 | 2026-11-28 | Retry parameters live in an explicit `RetryPolicy` struct with no hidden defaults in protocol code (partially answers Q7; concrete default values are chosen in config) | Callers must state their timing policy; experiments stay reproducible |
+| 2026-11-29 | `ZmqTransport`: every node binds one ROUTER and connects one DEALER per peer in a configured peer table (`PublicKey` -> endpoint); no broker; the DEALER identity is the node's `PublicKey`. Peers remain unauthenticated; trust comes only from signatures | Keeps routing local and explicit while preserving signature-based trust |
+| 2026-11-29 | `RetryPolicy` gets a `max_timeout_ms` cap so backoff cannot overflow; multiplication saturates instead of wrapping | Bounded, reproducible retry schedules even with hostile config values |
 
 New decisions are appended here in the same commit as the change they describe.
 

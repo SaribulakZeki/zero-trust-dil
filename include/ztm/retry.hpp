@@ -6,9 +6,11 @@
 namespace ztm {
 
 // No default member values on purpose: callers must choose their timing
-// policy explicitly (see PLAN.md decision log).
+// policy explicitly (see PLAN.md decision log). `max_timeout_ms` caps the
+// backed-off timeout so growth cannot overflow.
 struct RetryPolicy {
     std::uint64_t initial_timeout_ms;
+    std::uint64_t max_timeout_ms;
     std::uint32_t backoff_factor;
     std::uint32_t max_retries;
     std::uint32_t jitter_permille;

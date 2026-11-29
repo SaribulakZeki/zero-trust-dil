@@ -66,7 +66,7 @@ struct TestNet {
             bool allow_subject,
             std::size_t drop_index = 0,
             std::size_t drop_count = 0,
-            ztm::RetryPolicy policy = {1000, 2, 0, 0},
+            ztm::RetryPolicy policy = {1000, 10000, 2, 0, 0},
             std::uint64_t jitter_seed = 0)
     {
         std::vector<ztm::Node> member_nodes;
@@ -142,7 +142,7 @@ struct JoinerFixture {
     JoinerFixture(std::size_t member_count,
                   std::size_t threshold,
                   std::uint64_t epoch_value,
-                  ztm::RetryPolicy policy = {1000, 2, 0, 0},
+                  ztm::RetryPolicy policy = {1000, 10000, 2, 0, 0},
                   std::uint64_t jitter_seed = 0)
         : epoch(epoch_value)
     {
@@ -184,7 +184,7 @@ std::vector<std::uint64_t> deadline_trace(std::uint64_t seed)
 
     ztm::Joiner joiner(
         ztm::Node(ztm::generate_keypair()), transport, members, 1, 7, clock,
-        ztm::RetryPolicy{1000, 2, 3, 500}, seed);
+        ztm::RetryPolicy{1000, 1000000, 2, 3, 500}, seed);
     joiner.start();
 
     std::vector<std::uint64_t> trace;
@@ -412,7 +412,7 @@ TEST_CASE("a joiner rejects an impossible threshold", "[join]")
 {
     ztm::InMemoryHub hub;
     ztm::ManualClock clock;
-    const ztm::RetryPolicy policy{1000, 2, 0, 0};
+    const ztm::RetryPolicy policy{1000, 10000, 2, 0, 0};
     auto keypair = ztm::generate_keypair();
     ztm::InMemoryTransport transport(hub, keypair.public_key);
     const std::set<ztm::PublicKey> members{keypair.public_key};
@@ -438,23 +438,33 @@ TEST_CASE("a joiner rejects an invalid retry policy", "[retry]")
     REQUIRE_THROWS_AS(
         (ztm::Joiner(
             ztm::Node(ztm::generate_keypair()), transport, members, 1, 1, clock,
-            ztm::RetryPolicy{0, 2, 1, 0}, 0)),
+            ztm::RetryPolicy{0, 10000, 2, 1, 0}, 0)),
         std::invalid_argument);
     REQUIRE_THROWS_AS(
         (ztm::Joiner(
             ztm::Node(ztm::generate_keypair()), transport, members, 1, 1, clock,
-            ztm::RetryPolicy{1000, 0, 1, 0}, 0)),
+            ztm::RetryPolicy{1000, 0, 2, 1, 0}, 0)),
         std::invalid_argument);
     REQUIRE_THROWS_AS(
         (ztm::Joiner(
             ztm::Node(ztm::generate_keypair()), transport, members, 1, 1, clock,
-            ztm::RetryPolicy{1000, 2, 1, 1001}, 0)),
+            ztm::RetryPolicy{1000, 999, 2, 1, 0}, 0)),
+        std::invalid_argument);
+    REQUIRE_THROWS_AS(
+        (ztm::Joiner(
+            ztm::Node(ztm::generate_keypair()), transport, members, 1, 1, clock,
+            ztm::RetryPolicy{1000, 10000, 0, 1, 0}, 0)),
+        std::invalid_argument);
+    REQUIRE_THROWS_AS(
+        (ztm::Joiner(
+            ztm::Node(ztm::generate_keypair()), transport, members, 1, 1, clock,
+            ztm::RetryPolicy{1000, 10000, 2, 1, 1001}, 0)),
         std::invalid_argument);
 }
 
 TEST_CASE("a joiner retries and succeeds after an initial drop", "[retry]")
 {
-    TestNet net(2, 2, 2, true, 0, 1, ztm::RetryPolicy{1000, 2, 1, 0}, 1);
+    TestNet net(2, 2, 2, true, 0, 1, ztm::RetryPolicy{1000, 10000, 2, 1, 0}, 1);
 
     net.joiner->start();
     REQUIRE(pump(net.members, net.joiner.get()));
@@ -472,7 +482,7 @@ TEST_CASE("a joiner retries and succeeds after an initial drop", "[retry]")
 
 TEST_CASE("a joiner gives up after max_retries and reports failed", "[retry]")
 {
-    TestNet net(2, 2, 0, true, 0, 0, ztm::RetryPolicy{1000, 1, 2, 0}, 7);
+    TestNet net(2, 2, 0, true, 0, 0, ztm::RetryPolicy{1000, 10000, 1, 2, 0}, 7);
 
     net.joiner->start();
     REQUIRE(net.joiner->state() == ztm::JoinState::joining);
@@ -505,7 +515,7 @@ TEST_CASE("a joiner gives up after max_retries and reports failed", "[retry]")
 
 TEST_CASE("retries go only to members that have not answered", "[retry]")
 {
-    TestNet net(3, 3, 3, true, 0, 1, ztm::RetryPolicy{1000, 2, 1, 0}, 1);
+    TestNet net(3, 3, 3, true, 0, 1, ztm::RetryPolicy{1000, 10000, 2, 1, 0}, 1);
 
     net.joiner->start();
     REQUIRE(pump(net.members, net.joiner.get()));
@@ -541,7 +551,7 @@ TEST_CASE("retry deadlines are deterministic per seed", "[retry]")
 
 TEST_CASE("a joiner stops sending after it joins", "[retry]")
 {
-    TestNet net(3, 2, 3, true, 0, 0, ztm::RetryPolicy{1000, 2, 3, 0}, 1);
+    TestNet net(3, 2, 3, true, 0, 0, ztm::RetryPolicy{1000, 10000, 2, 3, 0}, 1);
 
     net.joiner->start();
     REQUIRE(pump(net.members, net.joiner.get()));

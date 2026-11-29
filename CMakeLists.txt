@@ -8,6 +8,16 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
+pkg_check_modules(ZMQ REQUIRED IMPORTED_TARGET libzmq)
+
+find_path(CPPZMQ_INCLUDE_DIR
+    NAMES zmq.hpp
+    HINTS ${ZMQ_INCLUDE_DIRS}
+)
+if(NOT CPPZMQ_INCLUDE_DIR)
+    message(FATAL_ERROR
+        "cppzmq header zmq.hpp not found. Install cppzmq or set CPPZMQ_INCLUDE_DIR.")
+endif()
 
 include(FetchContent)
 
@@ -37,11 +47,16 @@ add_library(ztm_core STATIC
     src/node.cpp
     src/retry.cpp
     src/verifier.cpp
+    src/zmq_transport.cpp
 )
-target_include_directories(ztm_core PUBLIC include)
+target_include_directories(ztm_core PUBLIC
+    include
+    ${CPPZMQ_INCLUDE_DIR}
+)
 target_link_libraries(ztm_core PUBLIC
     ztm_warnings
     PkgConfig::SODIUM
+    PkgConfig::ZMQ
 )
 
 enable_testing()
@@ -110,6 +125,14 @@ target_link_libraries(retry_test PRIVATE
 )
 
 catch_discover_tests(retry_test)
+
+add_executable(zmq_transport_test tests/zmq_transport_test.cpp)
+target_link_libraries(zmq_transport_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(zmq_transport_test)
 
 add_executable(node_test tests/node_test.cpp)
 target_link_libraries(node_test PRIVATE
