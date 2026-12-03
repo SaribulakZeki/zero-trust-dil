@@ -13,12 +13,12 @@ This file is the **single source of truth** for project progress. Work may move 
 
 Update this section at the end of every session.
 
-- Last session: 2026-11-29
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), and M3 part C2a adds libzmq/cppzmq discovery, `ZmqTransport` (one ROUTER plus one DEALER per configured peer, 32-byte identity check, 64 KiB inbound cap, linger 0), and a `max_timeout_ms` cap with saturating retry arithmetic. The framing fix (`ea03581`) rejects multipart identity forgery. M3 part C2b adds `apps/ztm_provision.cpp`, `apps/ztm_node.cpp`, `apps/system_clock.hpp`, the source-binding check in `MemberNode`, the 1024-entry ROUTER identity cap, and `tests/e2e.sh` (5 members, `t=3`; 5 members → joiner 0, 4 members → joiner 1, 2 members → joiner 2 fails). CTest passes 90/90.
-- In progress: none for M3. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is verified on macOS).
-- Next step: verify the build on Linux, then start M4 (`FaultyTransport` and the first experiment).
-- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` has no hidden defaults and requires `max_timeout_ms >= initial_timeout_ms`. `SystemClock` lives only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls. `ZmqTransport` remembers at most 1024 ROUTER identities, so a new identity beyond the cap can send but gets no reply path. M3 part C2b changes are not committed.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 90/90 passing).
+- Last session: 2026-12-03
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), M3 part C2a adds libzmq/cppzmq discovery and `ZmqTransport`, the framing fix (`ea03581`) rejects multipart identity forgery, and M3 part C2b (`5f3b345`) adds provisioning, the node CLI, and the multi-process e2e. M4 part A adds `FaultNetwork`/`FaultyTransport`: deterministic per-link loss, delay, jitter, and group partitions; an event log hashed by BLAKE2b (`trace_digest`); and fault tests covering 30% loss, total loss, partitioning plus heal, jitter bounds, and digest determinism. CTest passes 102/102.
+- In progress: M4 remaining — experiment runner (admission latency vs loss), CSV/JSON artifacts, and plots (parts B and C). M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is verified on macOS).
+- Next step: build Experiment 1 on `FaultyTransport` + `InMemoryTransport` + `ManualClock`, writing CSV/JSON artifacts that record the seed and config.
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` requires `max_timeout_ms >= initial_timeout_ms`. `SystemClock` lives only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls. `ZmqTransport` remembers at most 1024 ROUTER identities, so a new identity beyond the cap can send but gets no reply path. Delayed fault messages wait in the sending endpoint's queue and only release when that endpoint calls `try_receive()`/`flush()`. M4 part A changes are not committed.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 102/102 passing).
 
 ## Milestones
 
@@ -74,10 +74,10 @@ Update this section at the end of every session.
 
 ### M4 — FaultyTransport and experiments
 
-- [ ] `FaultyTransport` decorator: loss, delay, jitter, partition sets
-- [ ] Seeded per-link RNG; fixed fault-decision order
-- [ ] Event log (drop/deliver/partition) for audit
-- [ ] Determinism test: same seed/config ⇒ identical trace
+- [x] `FaultyTransport` decorator: loss, delay, jitter, partition sets
+- [x] Seeded per-link RNG; fixed fault-decision order
+- [x] Event log (drop/deliver/partition) for audit
+- [x] Determinism test: same seed/config ⇒ identical trace
 - [ ] Experiment 1: admission latency vs 0/10/30/50% loss
 - [ ] Experiment 2: attack success vs `f` and `t` (show break at `t <= f`)
 - [ ] CSV + JSON config artifacts; results summary checked in
@@ -145,6 +145,9 @@ Update this section at the end of every session.
 | 2026-11-29 | Real-process runs use a `SystemClock` that lives only under `apps/`; `src/` and `include/` stay free of wall-clock calls | Keeps protocol logic deterministic and testable while still allowing a real event loop |
 | 2026-11-29 | `MemberNode` answers a `JOIN_REQ` only when `envelope.from == request.subject`, so the reply cannot be redirected to a third party | Prevents a sender from making a member sign for one key and deliver the share to another |
 | 2026-11-29 | `ZmqTransport` keeps at most 1024 seen ROUTER identities; beyond that, new identities can send but get no reply path (documented limitation) | Bounds memory against identity-table flooding while preserving inbound delivery |
+| 2026-12-03 | `FaultyTransport` decides loss/delay/partition at send time, using a per-link RNG (`std::mt19937_64`) seeded by splitmix64 over (global seed, from key, to key). Loss and jitter use integer draws (permille / ms), never `std::*_distribution`, so traces are identical across standard libraries | A reproducible fault schedule that does not depend on the standard library's distribution implementation |
+| 2026-12-03 | Delay jitter may reorder messages on a link; the protocol must tolerate reordering. Delayed messages are released in `(deliver_at, sequence number)` order | Real networks reorder; a deterministic release order keeps traces auditable without pretending messages arrive in send order |
+| 2026-12-03 | A partition is a list of node groups; nodes in different groups cannot exchange messages, nodes not listed form one extra group. The partition can be changed or healed at any time by the experiment, not by protocol code | Keeps partition control outside protocol logic so experiments can script it while the protocol stays unchanged |
 
 New decisions are appended here in the same commit as the change they describe.
 

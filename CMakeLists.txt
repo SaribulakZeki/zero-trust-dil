@@ -40,6 +40,8 @@ endif()
 add_library(ztm_core STATIC
     src/cert.cpp
     src/crypto.cpp
+    src/fault_network.cpp
+    src/faulty_transport.cpp
     src/in_memory_transport.cpp
     src/joiner.cpp
     src/member_node.cpp
@@ -141,6 +143,14 @@ target_link_libraries(node_test PRIVATE
 )
 
 catch_discover_tests(node_test)
+
+add_executable(faulty_transport_test tests/faulty_transport_test.cpp)
+target_link_libraries(faulty_transport_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(faulty_transport_test)
 
 add_executable(ztm_provision apps/ztm_provision.cpp)
 target_link_libraries(ztm_provision PRIVATE ztm_core)

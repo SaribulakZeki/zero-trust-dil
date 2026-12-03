@@ -189,25 +189,26 @@ The transport remembers at most 1024 distinct ROUTER identities for replies. A n
 
 ## 10. FaultyTransport
 
-`FaultyTransport` wraps any `Transport` and injects faults deterministically:
+`FaultNetwork` holds the shared fault config, partition, event log, and send sequence for one run; `FaultyTransport` is a per-endpoint decorator that applies them.
 
-| Knob | Behavior |
+| Knob (`FaultConfig`) | Behavior |
 |---|---|
-| `loss_probability` | Drop a message on send before it enters the delay queue. |
-| `base_delay` | Deliver after a fixed delay in virtual or real time. |
-| `jitter` | Add bounded random delay per message. |
-| `partition` | Set of blocked peer pairs; drop traffic in both directions while active. |
-| `seed` | Seeds `std::mt19937_64`; the same seed and config reproduce the run. |
+| `seed` | Seeds the per-link RNG; the same seed and config reproduce the run. |
+| `loss_permille` | Drop at send time with probability `loss_permille / 1000` (`0..1000`). |
+| `delay_ms` | Base delivery delay in virtual time. |
+| `jitter_ms` | Add an integer draw in `[0, jitter_ms]` to the delay. |
 
 Design rules:
 
-- **One RNG stream per directed link**, derived from the global seed and the sorted peer pair. Unrelated traffic cannot perturb a link’s sequence.
-- **Fixed decision order** for loss, delay, and jitter so traces are stable.
-- **Virtual time preferred**; if real-time scheduling is used, record it as a source of nondeterminism. Protocol logic never depends on wall-clock time.
-- **Event log**: every drop, delay, delivery, and partition transition is written to CSV for auditing and plots.
-- **No OS tools.** No `tc`, `netem`, or platform-specific shims; behavior is identical on macOS and Linux.
+- **One RNG stream per directed link** `(from, to)`, seeded by splitmix64 over the global seed and both keys. Unrelated traffic cannot perturb a link’s sequence.
+- **Fixed decision order** at send time: partition, then loss, then delay + jitter.
+- **Integer draws only.** Loss (`% 1000`) and jitter (`% (jitter_ms + 1)`) never use `std::*_distribution`, so traces are identical across standard libraries.
+- **Delay may reorder a link.** Delayed messages wait in the sending endpoint’s queue and are released in `(deliver_at, sequence)` order when that endpoint calls `try_receive()` or `flush()` after the clock advances.
+- **Partitions are groups.** Nodes in different groups cannot exchange messages; nodes not listed form one implicit group. The experiment calls `set_partition()`/`heal()`; protocol code never changes a partition.
+- **Event log** records `delivered`, `dropped_loss`, `dropped_partition`, and `delayed`, with time, endpoints, and payload size. `trace_digest()` hashes the canonical log with BLAKE2b (`crypto_generichash`).
+- **No OS tools.** No `tc`, `netem`, or platform-specific shims.
 
-A determinism test replays the same seed/config/message schedule and asserts byte-identical trace output.
+A determinism test replays the same seed/config/message schedule and asserts identical `trace_digest()` values; a different seed must differ.
 
 ## 11. Concurrency and timing
 
@@ -235,6 +236,7 @@ include/ztm/
     ├── transport.hpp
     ├── zmq_transport.hpp
     ├── in_memory_transport.hpp
+    ├── fault_network.hpp
     └── faulty_transport.hpp
 
 src/                        # implementations

@@ -137,7 +137,7 @@ Every run is driven by a seeded RNG and writes a CSV plus a JSON config to `resu
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, and transport framing.
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, transport framing, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
 - Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
