@@ -159,7 +159,10 @@ add_executable(ztm_node apps/ztm_node.cpp)
 target_link_libraries(ztm_node PRIVATE ztm_core)
 target_include_directories(ztm_node PRIVATE apps)
 
-set_target_properties(ztm_provision ztm_node PROPERTIES
+add_executable(ztm_experiment apps/ztm_experiment.cpp)
+target_link_libraries(ztm_experiment PRIVATE ztm_core)
+
+set_target_properties(ztm_provision ztm_node ztm_experiment PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 
@@ -169,3 +172,9 @@ add_test(NAME e2e_join
             "$<TARGET_FILE:ztm_node>"
 )
 set_tests_properties(e2e_join PROPERTIES TIMEOUT 120)
+
+add_test(NAME exp_determinism
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/exp_determinism.sh"
+            "$<TARGET_FILE:ztm_experiment>"
+)
+set_tests_properties(exp_determinism PROPERTIES TIMEOUT 120)

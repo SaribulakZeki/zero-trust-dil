@@ -43,6 +43,7 @@ Do not run `git commit` yourself. At the end of each milestone step, propose a c
 - Never add OpenSSL, BoringSSL, Crypto++, or another crypto dependency.
 - Never compare secrets with `==`; use the constant-time helpers where applicable. Zero secret buffers with `sodium_memzero`.
 - Never log private keys, seeds, or raw credentials.
+- Only exception: splitmix64 seed mixing in `FaultNetwork` (non-cryptographic simulation seeding). Keys, nonces and anything security-relevant must come from libsodium.
 
 ### 2. Test every new function
 

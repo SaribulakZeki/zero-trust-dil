@@ -66,6 +66,19 @@ KeyPair generate_keypair()
     return keypair;
 }
 
+KeyPair keypair_from_seed(const std::array<std::uint8_t, crypto_sign_SEEDBYTES>& seed)
+{
+    ensure_initialized();
+
+    KeyPair keypair;
+    if (crypto_sign_seed_keypair(keypair.public_key.data(),
+                                 keypair.secret_key.bytes_.data(),
+                                 seed.data()) != 0) {
+        throw std::runtime_error("libsodium key derivation failed");
+    }
+    return keypair;
+}
+
 KeyPair keypair_from_secret_key(
     const std::array<std::uint8_t, crypto_sign_SECRETKEYBYTES>& secret_key)
 {

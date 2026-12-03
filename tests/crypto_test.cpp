@@ -120,6 +120,32 @@ TEST_CASE("a key pair can be rebuilt from its secret key", "[crypto]")
     REQUIRE(ztm::verify(loaded.public_key, message, signed_message.signature).verified);
 }
 
+TEST_CASE("a seed deterministically derives a key pair", "[crypto]")
+{
+    std::array<std::uint8_t, crypto_sign_SEEDBYTES> seed{};
+    for (std::size_t i = 0; i < seed.size(); ++i) {
+        seed[i] = static_cast<std::uint8_t>(i * 7 + 3);
+    }
+
+    const auto first = ztm::keypair_from_seed(seed);
+    const auto second = ztm::keypair_from_seed(seed);
+    REQUIRE(first.public_key == second.public_key);
+    REQUIRE(first.secret_key.bytes() == second.secret_key.bytes());
+
+    auto other_seed = seed;
+    other_seed[0] ^= 0x01;
+    const auto other = ztm::keypair_from_seed(other_seed);
+    REQUIRE(other.public_key != first.public_key);
+
+    const auto reloaded = ztm::keypair_from_secret_key(first.secret_key.bytes());
+    REQUIRE(reloaded.public_key == first.public_key);
+
+    const auto message = sample_message();
+    const auto signed_message = ztm::sign(first.secret_key, message);
+    REQUIRE(signed_message.error == ztm::CryptoError::none);
+    REQUIRE(ztm::verify(first.public_key, message, signed_message.signature).verified);
+}
+
 TEST_CASE("an inconsistent secret key is rejected", "[crypto]")
 {
     const auto original = ztm::generate_keypair();

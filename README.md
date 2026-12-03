@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first in-process experiment (admission latency vs loss). [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -108,15 +108,15 @@ The prototype is judged by reproducible numbers, not by the design alone.
 | 2 | Attack success vs `f` and `t` | Can a fake node be admitted with 0, 1, 2, … compromised members? | admission rate; expected break at `t <= f` |
 | 3 | Partition and merge | Do views converge, and does revocation win? | convergence time, conflicts, revoked-node acceptance |
 
-Planned experiment entry point:
+Experiment 1 runs the join protocol in-process over `InMemoryTransport` with deterministic loss and delay:
 
 ```sh
-./build/bin/ztm-experiment admission --loss 0.3 --seed 42 --t 3 --n 5 --trials 20
+./build/bin/ztm_experiment exp1 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m4-exp1
 ```
 
-Every run is driven by a seeded RNG and writes a CSV plus a JSON config to `results/`, so every number in the write-up can be reproduced.
+It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one row per trial), `exp1_summary.csv` (joined/failed/horizon counts plus integer median, p95, and mean admission time), and `exp1.config` (every parameter, the seed, and the commit string). Every run is driven by a seeded RNG; the same seed and commit reproduce byte-identical files, which `tests/exp_determinism.sh` checks in CTest.
 
-## Project structure (planned)
+## Project structure
 
 ```
 .
@@ -129,16 +129,16 @@ Every run is driven by a seeded RNG and writes a CSV plus a JSON config to `resu
 │   └── ARCHITECTURE.md
 ├── include/ztm/        # public headers
 ├── src/                # library implementation
-├── apps/               # ztm_provision, ztm_node, and the app-only SystemClock
-├── tests/              # Catch2 unit tests and tests/e2e.sh
-├── experiments/        # experiment drivers
-└── results/            # generated CSV/plots (git-ignored except summaries)
+├── apps/               # ztm_provision, ztm_node, ztm_experiment, app-only SystemClock
+├── tests/              # Catch2 tests, e2e.sh, exp_determinism.sh
+└── results/            # generated experiment artifacts (git-ignored)
 ```
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, transport framing, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
+- Determinism test: `tests/exp_determinism.sh` runs Experiment 1 twice with the same seed and compares every output byte for byte, then checks that a different seed changes the trials CSV and that loss never improves admission.
 - Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
 ## Scope and limitations

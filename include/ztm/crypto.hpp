@@ -28,6 +28,8 @@ public:
 private:
     friend struct KeyPair;
     friend KeyPair generate_keypair();
+    friend KeyPair keypair_from_seed(
+        const std::array<std::uint8_t, crypto_sign_SEEDBYTES>& seed);
     friend KeyPair keypair_from_secret_key(
         const std::array<std::uint8_t, crypto_sign_SECRETKEYBYTES>& secret_key);
 
@@ -68,6 +70,10 @@ struct VerifyResult {
 };
 
 KeyPair generate_keypair();
+
+// Derives a key pair deterministically from a 32-byte Ed25519 seed. The seed
+// is secret material: the caller owns it and should wipe it after use.
+KeyPair keypair_from_seed(const std::array<std::uint8_t, crypto_sign_SEEDBYTES>& seed);
 
 // Rebuilds a key pair from a 64-byte libsodium Ed25519 secret key
 // (seed || public key). Throws std::invalid_argument when the two halves do
