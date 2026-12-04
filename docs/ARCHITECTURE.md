@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: research prototype.** M1–M3 are implemented; [PLAN.md](../PLAN.md) tracks what is done and what remains.
+> **Status: research prototype.** M1–M4 are implemented; M5 is in progress. [PLAN.md](../PLAN.md) tracks what is done and what remains.
 
 ## 1. Goals and principles
 
@@ -33,8 +33,9 @@
 | `Node` | Owns the key pair, member set, revocation set, threshold `t`, and local view. |
 | `Identity` | Ed25519 key generation, loading, and public-key handling. |
 | `Cert` | Certificate data model, canonical encoding, assembly, and structural validation. |
-| `Revocation` | Revocation record model, encoding, and assembly. |
-| `Verifier` | Offline verification of certificates and revocations against local state; returns typed accept/reject results. |
+| `Revocation` | Revocation record model, canonical encoding, strict decoding, and assembly. |
+| `Verifier` | Offline threshold verification of certificates and revocations against the genesis member set; returns typed accept/reject results and the valid shares. |
+| `MembershipView` | Deterministic install-only view: verifies and merges certificates/revocations, computes revoked/member state, and exposes sorted state plus a BLAKE2b digest. |
 | `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries. |
 | `RevocationProtocol` | `REVOKE_REQ → SHARE → REVOCATION` exchange and broadcast. |
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
@@ -57,10 +58,10 @@
 | Payload | Signed bytes (conceptual) |
 |---|---|
 | Certificate share | `"ZTM-CERT-v1" || subject_pk[32] || epoch_le64` |
-| Revocation share | `"ZTM-REVOKE-v1" || subject_pk[32] || reason_code_le32` |
+| Revocation share | `"ZTM-REVOKE-v1" || subject_pk[32]` |
 | Join request self-signature | `"ZTM-JOIN-v1" || subject_pk[32] || epoch_le64` |
 
-All signatures cover the subject key and epoch (or revocation reason), so a share cannot be transplanted to another subject or epoch. A join request may be replayed safely: it only causes idempotent shares for the same payload.
+All signatures cover the subject key (and the epoch where one exists), so a share cannot be transplanted to another subject or epoch. A join request may be replayed safely: it only causes idempotent shares for the same payload.
 
 ## 5. Data model
 
@@ -73,43 +74,52 @@ All signatures cover the subject key and epoch (or revocation reason), so a shar
 | Epoch | Membership generation being approved. |
 | Signatures | List of `(signer_pubkey, Ed25519 signature)` entries. |
 
-A certificate is **evidence of approval**, not a bearer token: it grants nothing without a verifier’s local member set. Certificates do not recursively prove that their signers are members; the verifier must already know the signer (genesis or a locally verified certificate).
+A certificate is **evidence of approval**, not a bearer token: it grants nothing without a verifier’s local member set. Certificates do not recursively prove that their signers are members; the verifier is constructed with the keys it may count (the genesis set in the current prototype).
 
 ### Revocation
 
 | Field | Purpose |
 |---|---|
-| Version | Reject incompatible encodings. |
+| Version | `u8 = 1`; reject incompatible encodings. |
 | Subject public key | The key being revoked. |
-| Reason code | Opaque policy value (compromise, decommission, etc.). |
 | Signatures | List of `(signer_pubkey, signature)` entries; requires `t` distinct valid signers. |
+
+Wire format: `version u8 || subject[32] || sig_count u16 BE || count * (signer[32] || signature[64])`. There is no epoch and no reason field: revocation is permanent and monotone. The decoder is strict (empty input, wrong version, truncation, trailing bytes, and `sig_count > MAX_SIGS` checked before allocation) and returns typed errors instead of throwing.
 
 In the prototype, revocation is permanent for the subject key: the key is rejected as a subject and excluded as a signer. Re-admission, if needed, uses a new key.
 
 ### Verification
 
-`Verifier::verify_certificate(cert, local_state)` performs, in order:
+`Verifier::verify_certificate` and `Verifier::verify_revocation` judge one record against the verifier’s known genesis set, in order:
 
-1. **Decode strictly.** Check version, field lengths, bounds, and canonical form; reject unknown trailing data.
-2. **Reject revoked subjects.** A valid revocation for the subject means reject, regardless of the certificate’s epoch.
-3. **Apply epoch policy.** Compare against the per-subject high-water mark; stale or regressed epochs are rejected. Exact freshness rules are an open question.
-4. **Verify signatures.** For each entry, verify the detached signature over the canonical payload and ignore entries from keys outside the known member set or from revoked signers.
-5. **Count distinct signers.** Insert valid signer keys into a set; duplicates never increase the count.
-6. **Accept iff** the set size is at least `t` and no rejection rule fired.
+1. **Reject oversized records.** More than `MAX_SIGS` signature entries is malformed input.
+2. **Apply epoch policy.** Certificates with an epoch below `min_epoch` are rejected; revocations have no epoch.
+3. **Verify signatures.** For each entry, verify the detached signature over the canonical payload. The subject’s own signature, unknown signers, and invalid signatures are ignored.
+4. **Count distinct signers.** Insert valid signer keys into a set; duplicates never increase the count.
+5. **Accept iff** the set size is at least `t`. The result also carries the valid `(signer, signature)` shares so callers can merge exactly what was verified.
 
-The verifier never trusts a certificate because it looks well-formed. It also verifies revocations before using them: a forged “revocation” cannot be used to deny service.
+The verifier never trusts a record because it looks well-formed, and it never applies revocations at install time. A forged “revocation” cannot be used to deny service because it must pass the same threshold check before it can be installed.
+
+### Membership view
+
+`MembershipView` is an install-only, deterministic view over verified records:
+
+- `install_certificate` and `install_revocation` verify through the `Verifier`, then merge the valid shares as a per-key `signer -> signature` set union. Certificates are keyed by `(subject, epoch)`, revocations by subject. Installing the same record twice reports `unchanged` and does not alter the state.
+- Install decisions depend only on the record’s own signatures. Revocations are applied when membership is computed, so install order cannot change the result (`Q3`).
+- `is_revoked(key)` checks the stored revocation set.
+- `is_member(subject)` is false when the subject is revoked; otherwise it is true iff some stored `(subject, epoch)` has at least `t` distinct signers that are not revoked. A signer revoked later stops counting retroactively (`Q4`).
+- `certificates()` and `revocations()` return assembled records sorted by subject and epoch; `digest()` hashes the sorted stored state with BLAKE2b; `members()` returns the certificate-derived admitted subjects in sorted order.
 
 ### Membership closure
 
-The member set is derived locally:
+Genesis keys are the trust root and remain eligible signers without needing a certificate. The view’s `members()` is the certificate-derived admitted subset:
 
 ```
-M = genesis keys
-  ∪ subjects of locally verified, non-revoked certificates
-  − revoked keys
+A = { subject | subject is not revoked
+                and some stored (subject, epoch) has >= t distinct non-revoked signers }
 ```
 
-A signer that is not in `M` does not count. This is why nodes exchange certificates on reconnect; a verifier that has never seen a member’s certificate cannot count that member.
+A signer that is not known to the verifier does not count. This is why nodes exchange certificates on reconnect; a verifier that has never seen a member’s certificate cannot count that member. A revoked key is never re-admitted (`Q6`); recovery requires a new keypair and allowlist entry.
 
 ## 6. Join protocol
 
@@ -162,9 +172,9 @@ On reconnect, nodes run anti-entropy:
 
 1. Exchange certificate and revocation sets (or digests followed by missing items).
 2. Verify every received item independently; discard malformed or under-threshold items.
-3. Install revocations first.
-4. Install certificates whose subjects are not revoked and whose signatures are still valid under the merged view.
-5. Recompute `M` and the per-subject epoch high-water marks.
+3. Install every verified record; install order does not affect the stored sets.
+4. Recompute membership: apply revocations, then count non-revoked signers per stored certificate.
+5. Recompute the admitted set `A` and any per-subject epoch high-water marks.
 
 Merge is an idempotent set union with **revocation precedence**. It does not use wall-clock ordering. Given the same inputs, nodes converge on the same accepted sets.
 
@@ -227,6 +237,7 @@ include/ztm/
 ├── cert.hpp
 ├── revocation.hpp
 ├── verifier.hpp
+├── membership.hpp
 ├── node.hpp
 ├── protocol/
 │   ├── messages.hpp        # wire structs + canonical encode/decode

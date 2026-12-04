@@ -1,17 +1,20 @@
 #pragma once
 
 #include "ztm/cert.hpp"
+#include "ztm/revocation.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <vector>
 
 namespace ztm {
 
 enum class VerifierConfigError {
     none = 0,
     invalid_threshold,
+    too_many_members,
 };
 
 enum class VerificationError {
@@ -24,6 +27,18 @@ enum class VerificationError {
 struct CertificateVerifyResult {
     VerificationError error = VerificationError::none;
     std::size_t valid_signatures = 0;
+    std::vector<SignerSig> valid_shares;
+
+    explicit operator bool() const noexcept
+    {
+        return error == VerificationError::none;
+    }
+};
+
+struct RevocationVerifyResult {
+    VerificationError error = VerificationError::none;
+    std::size_t valid_signatures = 0;
+    std::vector<SignerSig> valid_shares;
 
     explicit operator bool() const noexcept
     {
@@ -41,7 +56,11 @@ public:
 
     CertificateVerifyResult verify_certificate(const Certificate& certificate) const;
 
+    RevocationVerifyResult verify_revocation(const Revocation& revocation) const;
+
     std::uint64_t min_epoch() const noexcept;
+
+    std::size_t threshold() const noexcept;
 
 private:
     Verifier(std::set<PublicKey> members,

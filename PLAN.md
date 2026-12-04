@@ -14,11 +14,11 @@ This file is the **single source of truth** for project progress. Work may move 
 Update this section at the end of every session.
 
 - Last session: 2026-12-04
-- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), M3 part C2a adds libzmq/cppzmq discovery and `ZmqTransport`, the framing fix (`ea03581`) rejects multipart identity forgery, and M3 part C2b (`5f3b345`) adds provisioning, the node CLI, and the multi-process e2e. M4 part A (`7c1a519`) adds `FaultNetwork`/`FaultyTransport` with deterministic per-link loss, delay, jitter, partitions, and a BLAKE2b trace digest. M4 part B (`23008e3`) adds `keypair_from_seed`, `apps/ztm_experiment.cpp` with Experiment 1, CSV/config artifacts, and `tests/exp_determinism.sh`. M4 part C adds Experiment 2 (`exp2`): t in 1..n and f in 0..n, compromised/honest allowlist split, `exp2_matrix.csv`, `exp2.config`, deterministic reruns, and the 0% loss analytic boundary check in `tests/exp2_matrix.sh`. CTest passes 105/105.
-- In progress: M4 remaining — checked-in result summaries and plots. Experiment CSV/config artifacts exist but no result summary is checked in, and configs are key=value rather than JSON. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is verified on macOS).
-- Next step: decide which experiment result summaries to check in, then add the plotting script and report template.
-- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q2, Q3 and Q5 remain open; Q7 is partially resolved; Q8 is resolved. `RetryPolicy` requires `max_timeout_ms >= initial_timeout_ms`. `SystemClock` lives only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls. `ZmqTransport` remembers at most 1024 ROUTER identities, so a new identity beyond the cap can send but gets no reply path. Delayed fault messages wait in the sending endpoint's queue and only release when that endpoint calls `try_receive()`/`flush()`; the experiment flushes every endpoint each tick. Experiments derive node keys with `crypto_generichash` over `(tag, experiment seed, trial, role, index)` and use `FaultNetwork` seed `S + trial`. M4 part C changes are not committed.
-- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 105/105 passing).
+- Done: M1 parts A and B are committed (`a021115`, `44639aa`), M2 is committed (`476a1e1`, `76dc3a2`), M3 parts A–C1 are committed (`5197df5`), M3 part C2a adds libzmq/cppzmq discovery and `ZmqTransport`, the framing fix (`ea03581`) rejects multipart identity forgery, and M3 part C2b (`5f3b345`) adds provisioning, the node CLI, and the multi-process e2e. M4 part A (`7c1a519`) adds `FaultNetwork`/`FaultyTransport` with deterministic per-link loss, delay, jitter, partitions, and a BLAKE2b trace digest. M4 part B (`23008e3`) adds `keypair_from_seed`, `apps/ztm_experiment.cpp` with Experiment 1, CSV/config artifacts, and `tests/exp_determinism.sh`. M4 part C (`31a9f35`) adds Experiment 2 (`exp2`): t in 1..n and f in 0..n, compromised/honest allowlist split, `exp2_matrix.csv`, `exp2.config`, deterministic reruns, and the 0% loss analytic boundary check in `tests/exp2_matrix.sh`. M5 part A adds `Revocation` (canonical no-epoch encoding, strict decoding, shares, assembly), `Verifier::verify_revocation` plus the `too_many_members` config guard, and `MembershipView` (verified installs, set-union merge, revocation precedence, membership computation, sorted state, BLAKE2b digest), with `tests/revocation_test.cpp` and `tests/membership_test.cpp`. CTest passes 133/133.
+- In progress: M5 remaining — `REVOKE_REQ`/`SHARE`/`REVOCATION` protocol flow, partition/merge exchange, and Experiment 3. M4 remaining — checked-in result summaries and plots; configs are key=value rather than JSON. M1 remaining — Linux build verification (ZeroMQ/cppzmq discovery is verified on macOS).
+- Next step: M5b — add the revocation request/share/broadcast flow and the provisioned distrust list, preserving revocation precedence and install-order independence.
+- Open decisions / gotchas: node address is the `PublicKey`; transport peers are unauthenticated and trust comes only from signatures; members sign only allowlisted subjects; admitted nodes are recorded but never become signers (the signer set stays the genesis members). Q1, Q3, Q4 and Q6 are resolved for the prototype (see the decision log); Q2, Q5 and Q9 remain open; Q7 is partially resolved; Q8 is resolved. `MembershipView::members()` is certificate-derived: genesis keys stay trust anchors but are not listed without a qualifying certificate. `RetryPolicy` requires `max_timeout_ms >= initial_timeout_ms`. `SystemClock` lives only under `apps/`; `src/` and `include/` contain no wall-clock or thread calls. `ZmqTransport` remembers at most 1024 ROUTER identities, so a new identity beyond the cap can send but gets no reply path. Delayed fault messages wait in the sending endpoint's queue and only release when that endpoint calls `try_receive()`/`flush()`; the experiment flushes every endpoint each tick. Experiments derive node keys with `crypto_generichash` over `(tag, experiment seed, trial, role, index)` and use `FaultNetwork` seed `S + trial`. M5 part A changes are not committed.
+- How to verify: `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure` (expect 133/133 passing).
 
 ## Milestones
 
@@ -87,13 +87,13 @@ Update this section at the end of every session.
 
 ### M5 — Revocation and partition merge
 
-- [ ] Revocation record: encode, sign shares, assemble, verify
+- [x] Revocation record: encode, sign shares, assemble, verify
 - [ ] `REVOKE_REQ` → `SHARE` → `REVOCATION` flow
-- [ ] Revoked key rejected as subject and excluded as signer
+- [x] Revoked key rejected as subject and excluded as signer
 - [ ] Revocation checked before trusting any peer message
 - [ ] Partition schedule: independent admission on each side
 - [ ] Merge: exchange certs/revocations, verify, install, recompute member set
-- [ ] Revocation precedence test, including merge-order independence
+- [x] Revocation precedence test, including merge-order independence
 - [ ] Experiment 3: partition/merge behavior and convergence
 
 **Acceptance:** after merge, all reachable nodes reject the revoked key and converge on the same membership view; revocation wins regardless of arrival order.
@@ -153,6 +153,11 @@ Update this section at the end of every session.
 | 2026-12-04 | Statistics use integer arithmetic only (median, p95, mean in ms), so CSV output is byte-identical across platforms | Reproducibility checks can compare bytes instead of formatted floating point |
 | 2026-12-04 | Experiment 2 models compromised members as ordinary `MemberNode`s whose allowlist holds only the attacker subject; honest members' allowlist holds only the legitimate subject. No protocol code changes. Attack success = attacker `Joiner` reaches joined; legit success = legitimate `Joiner` reaches joined | Exercises the existing admission path instead of adding an attack-only code path |
 | 2026-12-04 | Expected analytic result at 0% loss: attacker succeeds iff `f >= t`; legit node succeeds iff `n - f >= t`; both properties hold for `f < t <= n - f` (`n > 2f`). Tests enforce these | Makes the `t > f` boundary executable and catches regressions in the experiment model |
+| 2026-12-04 | Revocation records carry no epoch; revocation is permanent. Revoked sets only grow, so merging is a set union and arrival order cannot matter (Q1) | A permanent revocation is monotone, which makes the view a pure function of the installed sets |
+| 2026-12-04 | A revoked signer's signatures stop counting toward certificates when the membership view is computed (retroactive, fail-secure). Admitted nodes never sign, so there is no cascade; only genesis signers matter (Q4) | Fail-secure is the stated requirement, and the signer set is still the genesis set |
+| 2026-12-04 | A revoked key is never re-admitted; a node needs a new keypair and allowlist entry (Q6) | Keeps revocation monotone and avoids a re-admission epoch that could resurrect a compromised key |
+| 2026-12-04 | Certificates and revocations are judged at install time only by their own signatures (`>= t` distinct valid genesis signatures, subject's own signature excluded); revocations are applied only when computing `is_member`. This keeps the view a pure function of the installed sets (Q3) | Install order cannot change a decision, and membership is recomputed from the same stored sets on every query |
+| 2026-12-04 | Out of scope: how honest members decide a node is compromised (provisioned distrust list in M5b). Revoked signers may still help revoke others; safety rests on `t > f` | Separates detection policy from the revocation record and keeps the current milestone scoped |
 
 New decisions are appended here in the same commit as the change they describe.
 
@@ -160,12 +165,12 @@ New decisions are appended here in the same commit as the change they describe.
 
 | # | Question | Impact | Status |
 |---|---|---|---|
-| Q1 | What exactly is an epoch: global generation, per-subject generation, or both? Who may advance it? | Replay/freshness semantics, merge ordering | Open |
+| Q1 | What exactly is an epoch: global generation, per-subject generation, or both? Who may advance it? | Replay/freshness semantics, merge ordering | Resolved for the prototype — revocation records carry no epoch and revoked sets only grow; see decision log 2026-12-04 (Q1) |
 | Q2 | What does the enrollment credential consist of (provisioned allowlist, operator signature, pre-shared secret)? | Real Sybil resistance beyond threshold signing | Open |
-| Q3 | How do nodes converge on the member set after long partitions and membership churn? | Offline verification completeness | Open |
-| Q4 | Should signer revocation retroactively invalidate certificates, or only prevent future signatures? | Fail-secure vs availability; cascading de-admission | Open |
+| Q3 | How do nodes converge on the member set after long partitions and membership churn? | Offline verification completeness | Resolved for the prototype — the view is a pure function of installed sets; install order cannot change membership; see decision log 2026-12-04 (Q3) |
+| Q4 | Should signer revocation retroactively invalidate certificates, or only prevent future signatures? | Fail-secure vs availability; cascading de-admission | Resolved for the prototype — signer revocation is retroactive at membership computation, fail-secure; see decision log 2026-12-04 (Q4) |
 | Q5 | Is `t > f` sufficient, or must `n` and `t` satisfy a quorum-intersection bound such as `n >= 3f + 1`, `t = 2f + 1`? | Conflict analysis across partitions | Open |
-| Q6 | Can a revoked key be re-admitted (new key vs. explicit re-admission epoch)? | Revocation-policy simplicity | Open |
+| Q6 | Can a revoked key be re-admitted (new key vs. explicit re-admission epoch)? | Revocation-policy simplicity | Resolved for the prototype — a revoked key is never re-admitted; use a new keypair; see decision log 2026-12-04 (Q6) |
 | Q7 | What are the default `t`, retry budget, and timeout values? | Liveness and experiment comparability | Partially resolved — explicit `RetryPolicy`; values chosen in config |
 | Q8 | Virtual clock or real time for `FaultyTransport`? | Determinism strength vs implementation complexity | Resolved — injected `Clock`; `FaultyTransport` uses the same clock |
 | Q9 | Plotting toolchain: Python/matplotlib, gnuplot, or checked-in CSV only? | Reproducibility and dependencies | Open |

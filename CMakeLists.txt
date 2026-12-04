@@ -45,9 +45,11 @@ add_library(ztm_core STATIC
     src/in_memory_transport.cpp
     src/joiner.cpp
     src/member_node.cpp
+    src/membership.cpp
     src/messages.cpp
     src/node.cpp
     src/retry.cpp
+    src/revocation.cpp
     src/verifier.cpp
     src/zmq_transport.cpp
 )
@@ -95,6 +97,22 @@ target_link_libraries(verifier_test PRIVATE
 )
 
 catch_discover_tests(verifier_test)
+
+add_executable(revocation_test tests/revocation_test.cpp)
+target_link_libraries(revocation_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(revocation_test)
+
+add_executable(membership_test tests/membership_test.cpp)
+target_link_libraries(membership_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(membership_test)
 
 add_executable(messages_test tests/messages_test.cpp)
 target_link_libraries(messages_test PRIVATE

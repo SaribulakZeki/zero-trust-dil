@@ -98,7 +98,7 @@ Admission requires at least `t` reachable members. With `f` compromised or unrea
 
 - **Membership view divergence.** Offline verification is only as good as the verifier’s local member and revocation state. A node that has not received a certificate or revocation cannot apply it.
 - **Revocation propagation delay.** During a partition, one side may continue to trust a node the other side has revoked. Convergence happens only after the revocation record is exchanged and verified.
-- **Signer revocation is retroactive at verification time.** A revoked key is not counted as a signer, so a previously issued certificate may drop below `t`. This is fail-secure but can de-admit nodes; the alternative policy is an open question.
+- **Signer revocation is retroactive at verification time.** A revoked key is not counted as a signer, so a previously issued certificate may drop below `t`. This is fail-secure but can de-admit nodes; the prototype accepts this policy (`Q4`).
 - **No trusted time.** Epoch freshness is a local policy. A verifier cannot distinguish a delayed valid certificate from a fresh one beyond its stored high-water mark.
 - **No single identity per device.** The protocol approves keys, not physical devices. A device with two keys has two identities unless enrollment policy binds one credential to one key.
 - **No consensus or total order.** Nodes converge on sets of verified certificates/revocations, not on a single global log.
