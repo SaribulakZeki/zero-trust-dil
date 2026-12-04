@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ztm/cert.hpp"
+#include "ztm/revocation.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +13,9 @@ enum class MessageType : std::uint8_t {
     join_req = 1,
     share = 2,
     cert = 3,
+    revoke_req = 4,
+    revoke_share = 5,
+    revocation = 6,
 };
 
 struct JoinReq {
@@ -30,7 +33,21 @@ struct CertMsg {
     Certificate certificate{};
 };
 
-using Message = std::variant<JoinReq, Share, CertMsg>;
+struct RevokeReq {
+    PublicKey subject{};
+};
+
+struct RevokeShare {
+    PublicKey subject{};
+    SignerSig signer_sig{};
+};
+
+struct RevocationMsg {
+    Revocation revocation{};
+};
+
+using Message =
+    std::variant<JoinReq, Share, CertMsg, RevokeReq, RevokeShare, RevocationMsg>;
 
 enum class MessageError {
     none = 0,
@@ -39,6 +56,7 @@ enum class MessageError {
     truncated,
     trailing_bytes,
     invalid_certificate,
+    invalid_revocation,
 };
 
 struct MessageDecodeResult {
@@ -51,8 +69,8 @@ struct MessageDecodeResult {
     }
 };
 
-// Throws std::length_error if a certificate message exceeds MAX_SIGS; the
-// certificate encoder cannot produce such a value from decoded input.
+// Throws std::length_error if a certificate or revocation message exceeds
+// MAX_SIGS; the encoders cannot produce such a value from decoded input.
 std::vector<std::uint8_t> encode_message(const Message& message);
 
 MessageDecodeResult decode_message(const std::vector<std::uint8_t>& bytes);

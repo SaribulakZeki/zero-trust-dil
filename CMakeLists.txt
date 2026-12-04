@@ -50,6 +50,7 @@ add_library(ztm_core STATIC
     src/node.cpp
     src/retry.cpp
     src/revocation.cpp
+    src/revocation_collector.cpp
     src/verifier.cpp
     src/zmq_transport.cpp
 )
@@ -137,6 +138,14 @@ target_link_libraries(join_test PRIVATE
 )
 
 catch_discover_tests(join_test)
+
+add_executable(revocation_collector_test tests/revocation_collector_test.cpp)
+target_link_libraries(revocation_collector_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(revocation_collector_test)
 
 add_executable(retry_test tests/retry_test.cpp)
 target_link_libraries(retry_test PRIVATE

@@ -364,7 +364,8 @@ TEST_CASE("a joiner and three members complete a join over ZeroMQ", "[zmq][join]
             std::move(member_nodes[i]),
             *member_transports[i],
             std::move(*verifier.verifier),
-            allowlist));
+            allowlist,
+            std::set<ztm::PublicKey>{}));
     }
 
     ztm::ZmqTransport::PeerTable peers;
@@ -389,7 +390,7 @@ TEST_CASE("a joiner and three members complete a join over ZeroMQ", "[zmq][join]
 
         admitted = joiner.joined();
         for (const auto& member : members) {
-            admitted = admitted && member->admitted().count(subject) == 1;
+            admitted = admitted && member->view().is_member(subject);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -399,6 +400,6 @@ TEST_CASE("a joiner and three members complete a join over ZeroMQ", "[zmq][join]
     REQUIRE(joiner.certificate().has_value());
     REQUIRE(joiner.certificate()->sigs.size() >= threshold);
     for (const auto& member : members) {
-        REQUIRE(member->admitted().count(subject) == 1);
+        REQUIRE(member->view().is_member(subject));
     }
 }

@@ -47,6 +47,14 @@ ztm::Share sample_share()
     return share;
 }
 
+ztm::Revocation sample_revocation()
+{
+    ztm::Revocation revocation;
+    revocation.subject = patterned_key(0x00);
+    revocation.sigs.push_back({patterned_key(0x40), patterned_signature(0x60)});
+    return revocation;
+}
+
 } // namespace
 
 TEST_CASE("JOIN_REQ has the documented byte layout", "[messages]")
@@ -88,6 +96,57 @@ TEST_CASE("SHARE has the documented byte layout", "[messages]")
     for (std::size_t i = 0; i < share.signer_sig.sig.size(); ++i) {
         REQUIRE(bytes[73 + i] == share.signer_sig.sig[i]);
     }
+}
+
+TEST_CASE("REVOKE_REQ has the documented byte layout", "[messages]")
+{
+    ztm::RevokeReq request;
+    request.subject = patterned_key(0x00);
+
+    const auto bytes = ztm::encode_message(request);
+
+    REQUIRE(bytes.size() == 1 + 32);
+    REQUIRE(bytes[0] == 4);
+    for (std::size_t i = 0; i < request.subject.size(); ++i) {
+        REQUIRE(bytes[1 + i] == request.subject[i]);
+    }
+}
+
+TEST_CASE("REVOKE_SHARE has the documented byte layout", "[messages]")
+{
+    ztm::RevokeShare share;
+    share.subject = patterned_key(0x00);
+    share.signer_sig.signer = patterned_key(0x40);
+    share.signer_sig.sig = patterned_signature(0x60);
+
+    const auto bytes = ztm::encode_message(share);
+
+    REQUIRE(bytes.size() == 1 + 32 + 32 + 64);
+    REQUIRE(bytes[0] == 5);
+    for (std::size_t i = 0; i < share.subject.size(); ++i) {
+        REQUIRE(bytes[1 + i] == share.subject[i]);
+    }
+    for (std::size_t i = 0; i < share.signer_sig.signer.size(); ++i) {
+        REQUIRE(bytes[33 + i] == share.signer_sig.signer[i]);
+    }
+    for (std::size_t i = 0; i < share.signer_sig.sig.size(); ++i) {
+        REQUIRE(bytes[65 + i] == share.signer_sig.sig[i]);
+    }
+}
+
+TEST_CASE("REVOCATION has the documented byte layout", "[messages]")
+{
+    const ztm::RevocationMsg message{sample_revocation()};
+
+    std::vector<std::uint8_t> expected{6};
+    const auto payload = ztm::encode_revocation(message.revocation);
+    expected.insert(expected.end(), payload.begin(), payload.end());
+
+    REQUIRE(ztm::encode_message(message) == expected);
+    REQUIRE(expected.size() == 1 + 1 + 32 + 2 + 32 + 64);
+    REQUIRE(expected[1] == 1);
+    REQUIRE(expected[34] == 0);
+    REQUIRE(expected[35] == 1);
 }
 
 TEST_CASE("JOIN_REQ round trip", "[messages]")
@@ -135,6 +194,48 @@ TEST_CASE("CERT round trip", "[messages]")
     }
 }
 
+TEST_CASE("REVOKE_REQ round trip", "[messages]")
+{
+    ztm::RevokeReq request;
+    request.subject = patterned_key(0x11);
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(request));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::RevokeReq>(decoded.message);
+    REQUIRE(value.subject == request.subject);
+}
+
+TEST_CASE("REVOKE_SHARE round trip", "[messages]")
+{
+    ztm::RevokeShare share;
+    share.subject = patterned_key(0x11);
+    share.signer_sig.signer = patterned_key(0x33);
+    share.signer_sig.sig = patterned_signature(0x55);
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(share));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::RevokeShare>(decoded.message);
+    REQUIRE(value.subject == share.subject);
+    REQUIRE(value.signer_sig.signer == share.signer_sig.signer);
+    REQUIRE(value.signer_sig.sig == share.signer_sig.sig);
+}
+
+TEST_CASE("REVOCATION round trip", "[messages]")
+{
+    const ztm::RevocationMsg message{sample_revocation()};
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(message));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::RevocationMsg>(decoded.message);
+    REQUIRE(value.revocation.subject == message.revocation.subject);
+    REQUIRE(value.revocation.sigs.size() == message.revocation.sigs.size());
+    REQUIRE(value.revocation.sigs[0].signer == message.revocation.sigs[0].signer);
+    REQUIRE(value.revocation.sigs[0].sig == message.revocation.sigs[0].sig);
+}
+
 TEST_CASE("decode rejects empty input", "[messages]")
 {
     const auto decoded = ztm::decode_message({});
@@ -145,7 +246,7 @@ TEST_CASE("decode rejects empty input", "[messages]")
 
 TEST_CASE("decode rejects an unknown type", "[messages]")
 {
-    for (const std::uint8_t type : {0, 4, 255}) {
+    for (const std::uint8_t type : {0, 7, 255}) {
         const auto decoded = ztm::decode_message({type});
         REQUIRE_FALSE(decoded);
         REQUIRE(decoded.error == ztm::MessageError::unknown_type);
@@ -244,4 +345,99 @@ TEST_CASE("decode refuses an oversized certificate signature count", "[messages]
     const auto decoded = ztm::decode_message(bytes);
     REQUIRE_FALSE(decoded);
     REQUIRE(decoded.error == ztm::MessageError::invalid_certificate);
+}
+
+TEST_CASE("decode rejects a truncated REVOKE_REQ", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::RevokeReq{patterned_key(0x00)});
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a REVOKE_REQ", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::RevokeReq{});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a truncated REVOKE_SHARE", "[messages]")
+{
+    ztm::RevokeShare share;
+    share.subject = patterned_key(0x00);
+    auto bytes = ztm::encode_message(share);
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a REVOKE_SHARE", "[messages]")
+{
+    ztm::RevokeShare share;
+    share.subject = patterned_key(0x00);
+    auto bytes = ztm::encode_message(share);
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a REVOCATION with no payload", "[messages]")
+{
+    const auto decoded = ztm::decode_message({6});
+
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects a truncated REVOCATION", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::RevocationMsg{sample_revocation()});
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a REVOCATION", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::RevocationMsg{sample_revocation()});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a REVOCATION with an unknown version", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::RevocationMsg{sample_revocation()});
+    bytes[1] = 2;
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::invalid_revocation);
+}
+
+TEST_CASE("decode refuses an oversized revocation signature count", "[messages]")
+{
+    std::vector<std::uint8_t> bytes(1 + 1 + 32 + 2, 0);
+    bytes[0] = 6;
+    bytes[1] = 1;
+    bytes[34] = 0;
+    bytes[35] = static_cast<std::uint8_t>(ztm::MAX_SIGS + 1);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::invalid_revocation);
 }

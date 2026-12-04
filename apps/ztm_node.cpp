@@ -474,7 +474,8 @@ int run_member(const Options& options, ztm::KeyPair keypair, const NetworkConfig
     ztm::MemberNode node(ztm::Node(std::move(keypair)),
                          transport,
                          std::move(*verifier.verifier),
-                         network.allowlist);
+                         network.allowlist,
+                         {});
 
     std::string error;
     if (!install_signal_handlers(error)) {
@@ -488,10 +489,10 @@ int run_member(const Options& options, ztm::KeyPair keypair, const NetworkConfig
     std::set<ztm::PublicKey> logged;
     while (!g_stop) {
         node.step();
-        for (const auto& entry : node.admitted()) {
-            if (logged.insert(entry.first).second) {
-                std::cout << "admitted " << hex_prefix(entry.first)
-                          << " signers=" << entry.second.sigs.size() << std::endl;
+        for (const auto& certificate : node.view().certificates()) {
+            if (logged.insert(certificate.subject).second) {
+                std::cout << "admitted " << hex_prefix(certificate.subject)
+                          << " signers=" << certificate.sigs.size() << std::endl;
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));

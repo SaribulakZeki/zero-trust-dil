@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view; part B1 adds the revocation request/share/broadcast flow, a retrying `RevocationCollector`, and a distrust-gated `MemberNode` backed by `MembershipView`. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -17,7 +17,7 @@ Replace the central CA with a threshold of existing members:
 3. A joining node X presents `(X_pubkey, epoch)` and its enrollment credential. Each member that accepts the credential signs `(X_pubkey, epoch)`.
 4. X collects at least **t signatures from t distinct members** and assembles a `Certificate`.
 5. Any node verifies offline: count valid signatures from distinct known members; accept iff `count >= t`. A set of signer keys prevents double counting.
-6. **Revocation:** if X is compromised, members issue a threshold-signed revocation record. Nodes check revocations before trusting any message, and **revocation wins over admission**.
+6. **Revocation:** if X is compromised, members whose provisioned distrust set contains X return revocation shares, and the initiator broadcasts a threshold-signed revocation record once it has `t`. Nodes install verified records, drop messages from revoked senders, and **revocation wins over admission**.
 7. **Partitions:** each side may admit independently when it can reach t members. On merge, certificates and revocations are exchanged; revocation wins (fail secure).
 
 ## Security summary
@@ -144,7 +144,7 @@ It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation encoding and threshold verification, membership-view precedence and install-order independence, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation message layouts and strict decoding, revocation encoding and threshold verification, the revocation collector (forged/duplicate/wrong-subject shares, retry failure, 30% loss), distrust-gated shares, revoked-sender hygiene, membership-view precedence and install-order independence, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
 - Determinism test: `tests/exp_determinism.sh` runs Experiments 1 and 2 twice with the same seed and compares every output byte for byte, then checks that a different Experiment 1 seed changes the trials CSV and that loss never improves admission.
 - Boundary test: `tests/exp2_matrix.sh` runs Experiment 2 at 0% loss and checks every `(t, f)` cell against the analytic attacker and legitimate join conditions.

@@ -14,15 +14,21 @@ constexpr std::size_t kSigSize = crypto_sign_BYTES;
 
 constexpr std::size_t kJoinReqPayloadSize = kKeySize + 8;
 constexpr std::size_t kSharePayloadSize = kKeySize + 8 + kKeySize + kSigSize;
+constexpr std::size_t kRevokeReqPayloadSize = kKeySize;
+constexpr std::size_t kRevokeSharePayloadSize = kKeySize + kKeySize + kSigSize;
 
 // Minimum CANONICAL certificate payload: version + subject + epoch + sig count.
 constexpr std::size_t kMinCertSize = 1 + kKeySize + 8 + 2;
+// Minimum CANONICAL revocation payload: version + subject + sig count.
+constexpr std::size_t kMinRevocationSize = 1 + kKeySize + 2;
 
 constexpr std::size_t kEpochOffsetInJoinReq = kKeySize;
 constexpr std::size_t kSubjectOffsetInShare = 0;
 constexpr std::size_t kEpochOffsetInShare = kKeySize;
 constexpr std::size_t kSignerOffsetInShare = kKeySize + 8;
 constexpr std::size_t kSigOffsetInShare = kKeySize + 8 + kKeySize;
+constexpr std::size_t kSignerOffsetInRevokeShare = kKeySize;
+constexpr std::size_t kSigOffsetInRevokeShare = kKeySize + kKeySize;
 
 std::uint8_t type_byte(MessageType type)
 {
@@ -73,6 +79,36 @@ std::vector<std::uint8_t> encode_cert_msg(const CertMsg& message)
     std::vector<std::uint8_t> bytes;
     bytes.reserve(1 + payload.size());
     bytes.push_back(type_byte(MessageType::cert));
+    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    return bytes;
+}
+
+std::vector<std::uint8_t> encode_revoke_req(const RevokeReq& request)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1 + kRevokeReqPayloadSize);
+    bytes.push_back(type_byte(MessageType::revoke_req));
+    bytes.insert(bytes.end(), request.subject.begin(), request.subject.end());
+    return bytes;
+}
+
+std::vector<std::uint8_t> encode_revoke_share(const RevokeShare& share)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1 + kRevokeSharePayloadSize);
+    bytes.push_back(type_byte(MessageType::revoke_share));
+    bytes.insert(bytes.end(), share.subject.begin(), share.subject.end());
+    bytes.insert(bytes.end(), share.signer_sig.signer.begin(), share.signer_sig.signer.end());
+    bytes.insert(bytes.end(), share.signer_sig.sig.begin(), share.signer_sig.sig.end());
+    return bytes;
+}
+
+std::vector<std::uint8_t> encode_revocation_msg(const RevocationMsg& message)
+{
+    const auto payload = encode_revocation(message.revocation);
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1 + payload.size());
+    bytes.push_back(type_byte(MessageType::revocation));
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return bytes;
 }
@@ -134,6 +170,65 @@ MessageDecodeResult decode_cert_msg(const std::vector<std::uint8_t>& bytes)
     return {Message{}, MessageError::invalid_certificate};
 }
 
+MessageDecodeResult decode_revoke_req(const std::vector<std::uint8_t>& bytes)
+{
+    constexpr std::size_t kTotalSize = 1 + kRevokeReqPayloadSize;
+    if (bytes.size() < kTotalSize) {
+        return {Message{}, MessageError::truncated};
+    }
+    if (bytes.size() > kTotalSize) {
+        return {Message{}, MessageError::trailing_bytes};
+    }
+
+    RevokeReq request;
+    std::copy_n(bytes.begin() + 1, kKeySize, request.subject.begin());
+    return {Message{request}, MessageError::none};
+}
+
+MessageDecodeResult decode_revoke_share(const std::vector<std::uint8_t>& bytes)
+{
+    constexpr std::size_t kTotalSize = 1 + kRevokeSharePayloadSize;
+    if (bytes.size() < kTotalSize) {
+        return {Message{}, MessageError::truncated};
+    }
+    if (bytes.size() > kTotalSize) {
+        return {Message{}, MessageError::trailing_bytes};
+    }
+
+    RevokeShare share;
+    std::copy_n(bytes.begin() + 1, kKeySize, share.subject.begin());
+    std::copy_n(bytes.begin() + 1 + kSignerOffsetInRevokeShare,
+                kKeySize,
+                share.signer_sig.signer.begin());
+    std::copy_n(bytes.begin() + 1 + kSigOffsetInRevokeShare,
+                kSigSize,
+                share.signer_sig.sig.begin());
+    return {Message{share}, MessageError::none};
+}
+
+MessageDecodeResult decode_revocation_msg(const std::vector<std::uint8_t>& bytes)
+{
+    if (bytes.size() < 1 + kMinRevocationSize) {
+        return {Message{}, MessageError::truncated};
+    }
+
+    const std::vector<std::uint8_t> payload(bytes.begin() + 1, bytes.end());
+    auto decoded = decode_revocation(payload);
+    switch (decoded.error) {
+    case RevocationError::none:
+        return {Message{RevocationMsg{std::move(decoded.revocation)}}, MessageError::none};
+    case RevocationError::truncated:
+        return {Message{}, MessageError::truncated};
+    case RevocationError::trailing_bytes:
+        return {Message{}, MessageError::trailing_bytes};
+    case RevocationError::invalid_version:
+    case RevocationError::too_many_signatures:
+        return {Message{}, MessageError::invalid_revocation};
+    }
+
+    return {Message{}, MessageError::invalid_revocation};
+}
+
 } // namespace
 
 std::vector<std::uint8_t> encode_message(const Message& message)
@@ -145,8 +240,14 @@ std::vector<std::uint8_t> encode_message(const Message& message)
                 return encode_join_req(value);
             } else if constexpr (std::is_same_v<T, Share>) {
                 return encode_share(value);
-            } else {
+            } else if constexpr (std::is_same_v<T, CertMsg>) {
                 return encode_cert_msg(value);
+            } else if constexpr (std::is_same_v<T, RevokeReq>) {
+                return encode_revoke_req(value);
+            } else if constexpr (std::is_same_v<T, RevokeShare>) {
+                return encode_revoke_share(value);
+            } else {
+                return encode_revocation_msg(value);
             }
         },
         message);
@@ -165,6 +266,12 @@ MessageDecodeResult decode_message(const std::vector<std::uint8_t>& bytes)
         return decode_share(bytes);
     case MessageType::cert:
         return decode_cert_msg(bytes);
+    case MessageType::revoke_req:
+        return decode_revoke_req(bytes);
+    case MessageType::revoke_share:
+        return decode_revoke_share(bytes);
+    case MessageType::revocation:
+        return decode_revocation_msg(bytes);
     }
 
     return {Message{}, MessageError::unknown_type};

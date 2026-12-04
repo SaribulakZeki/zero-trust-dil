@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: research prototype.** M1–M4 are implemented; M5 is in progress. [PLAN.md](../PLAN.md) tracks what is done and what remains.
+> **Status: research prototype.** M1–M4 and M5 parts A/B1 are implemented; the partition/merge exchange and Experiment 3 remain. [PLAN.md](../PLAN.md) tracks what is done and what remains.
 
 ## 1. Goals and principles
 
@@ -37,7 +37,9 @@
 | `Verifier` | Offline threshold verification of certificates and revocations against the genesis member set; returns typed accept/reject results and the valid shares. |
 | `MembershipView` | Deterministic install-only view: verifies and merges certificates/revocations, computes revoked/member state, and exposes sorted state plus a BLAKE2b digest. |
 | `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries. |
-| `RevocationProtocol` | `REVOKE_REQ → SHARE → REVOCATION` exchange and broadcast. |
+| `RevocationProtocol` | `REVOKE_REQ → REVOKE_SHARE → REVOCATION` exchange and broadcast. |
+| `RevocationCollector` | Initiator state machine for revocation: sends requests, retries on the injected clock, validates shares by signer and signature, assembles at `t`, verifies, and broadcasts once. |
+| `MemberNode` | Genesis member loop: answers `JOIN_REQ`/`REVOKE_REQ`, installs verified `CERT`/`REVOCATION` records into its `MembershipView`, drops traffic from revoked senders, and signs revocation shares only for its provisioned distrust set. |
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
 | `ZmqTransport` | ZeroMQ implementation: one bound ROUTER plus one DEALER per configured peer; brokerless. |
 | `InMemoryTransport` | Loopback transport for unit tests. |
@@ -152,13 +154,24 @@ sequenceDiagram
 
 ## 7. Revocation protocol
 
-1. A member (or operator) detects compromise and issues `REVOKE_REQ` with the subject key, reason, and evidence/policy reference.
-2. Members validate the evidence and return `SHARE` signatures over the revocation payload.
-3. The initiator assembles the revocation once it has `t` distinct signatures and broadcasts it.
-4. Recipients verify it, add it to their revocation set, remove the subject from `M`, and stop trusting its messages.
-5. Revocations are gossiped and never deleted. On merge, they take precedence over any certificate.
+1. A member (or operator) decides that a key is compromised. In this prototype that decision is represented by a provisioned per-node distrust set; detecting compromise is out of scope.
+2. A `RevocationCollector` sends `REVOKE_REQ(subject)` to every genesis member and retries on its injected clock with saturated backoff and seeded jitter, only to members from which it has no valid share.
+3. A `MemberNode` answers a `REVOKE_REQ` with a `REVOKE_SHARE` only when the subject is in its distrust set. The reply goes to `envelope.from`; the request carries no evidence or reason field.
+4. The collector accepts a share only when the subject matches, the signer is a known member, and the signature verifies over `"ZTM-REVOKE-v1" || subject[32]`; shares are stored by signer, so forged or duplicate entries cannot inflate the count. The subject's own share is ignored because `Verifier::verify_revocation` never counts it.
+5. At `>= t` distinct valid shares the collector assembles the record, verifies it with `Verifier::verify_revocation`, and broadcasts `REVOCATION` once to every member. There is no retransmission after `done` or `failed`.
+6. Recipients verify independently, install it in their `MembershipView`, recompute membership, and drop subsequent messages whose `envelope.from` is revoked.
+
+| Message | Layout |
+|---|---|
+| `REVOKE_REQ` (type 4) | `4 || subject[32]` (33 bytes) |
+| `REVOKE_SHARE` (type 5) | `5 || subject[32] || signer[32] || signature[64]` (129 bytes) |
+| `REVOCATION` (type 6) | `6 || encode(Revocation)` |
+
+All three decoders are strict: empty input, unknown type, truncation, trailing bytes, wrong revocation version, and `sig_count > MAX_SIGS` return typed errors; signature-count bounds are checked before the signature array is allocated. `REVOCATION` reuses the dedicated revocation decoder.
 
 Revocation requires the same threshold as admission. A minority smaller than `t` cannot revoke an honest node, and a revoked key cannot be resurrected by replaying an older certificate.
+
+`envelope.from` is unauthenticated. Dropping messages from a revoked `from` is hygiene, not a trust boundary: certificate and revocation contents are judged only by their signatures. `MemberNode` also refuses to sign a `JOIN_REQ` for a revoked subject.
 
 ## 8. Partitions and merge
 

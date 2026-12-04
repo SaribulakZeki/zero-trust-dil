@@ -105,7 +105,8 @@ struct TestNet {
                 std::move(member_nodes[i]),
                 *member_transports[i],
                 std::move(*verifier.verifier),
-                allowlist));
+                allowlist,
+                std::set<ztm::PublicKey>{}));
         }
 
         joiner = std::make_unique<ztm::Joiner>(
@@ -219,8 +220,14 @@ TEST_CASE("a joiner collects t shares and every member admits the certificate", 
     REQUIRE(verifier.verifier->verify_certificate(certificate));
 
     for (const auto& member : net.members) {
-        REQUIRE(member->admitted().count(net.subject) == 1);
-        REQUIRE(member->admitted().at(net.subject).sigs.size() == certificate.sigs.size());
+        REQUIRE(member->view().is_member(net.subject));
+        const auto stored = member->view().certificates();
+        const auto entry = std::find_if(
+            stored.begin(), stored.end(), [&](const ztm::Certificate& item) {
+                return item.subject == net.subject;
+            });
+        REQUIRE(entry != stored.end());
+        REQUIRE(entry->sigs.size() == certificate.sigs.size());
     }
 }
 
@@ -233,7 +240,7 @@ TEST_CASE("a silent member does not prevent admission", "[join]")
     REQUIRE(net.joiner->joined());
     REQUIRE(net.joiner->certificate().has_value());
     for (const auto& member : net.members) {
-        REQUIRE(member->admitted().count(net.subject) == 1);
+        REQUIRE(member->view().is_member(net.subject));
     }
 }
 
@@ -246,7 +253,7 @@ TEST_CASE("t-1 responsive members cannot admit a subject", "[join]")
     REQUIRE_FALSE(net.joiner->joined());
     REQUIRE_FALSE(net.joiner->certificate().has_value());
     for (const auto& member : net.members) {
-        REQUIRE(member->admitted().empty());
+        REQUIRE(member->view().certificates().empty());
     }
 }
 
@@ -258,7 +265,7 @@ TEST_CASE("a subject outside the allowlist receives no shares", "[join]")
 
     REQUIRE_FALSE(net.joiner->joined());
     for (const auto& member : net.members) {
-        REQUIRE(member->admitted().empty());
+        REQUIRE(member->view().certificates().empty());
     }
 }
 
@@ -348,14 +355,14 @@ TEST_CASE("members reject a certificate below the threshold", "[join]")
     auto created = ztm::Verifier::create(keys, 2, epoch);
     REQUIRE(created);
     ztm::MemberNode member(
-        std::move(nodes[0]), member_transport, std::move(*created.verifier), {});
+        std::move(nodes[0]), member_transport, std::move(*created.verifier), {}, {});
 
     const auto weak = ztm::assemble_certificate(
         subject, epoch, {ztm::make_share(nodes[1], subject, epoch)});
     injector.send(member_transport.identity(), ztm::encode_message(ztm::CertMsg{weak}));
 
     REQUIRE(member.step() == 1);
-    REQUIRE(member.admitted().empty());
+    REQUIRE(member.view().certificates().empty());
 
     const auto strong = ztm::assemble_certificate(subject, epoch, {
         ztm::make_share(nodes[1], subject, epoch),
@@ -364,7 +371,7 @@ TEST_CASE("members reject a certificate below the threshold", "[join]")
     injector.send(member_transport.identity(), ztm::encode_message(ztm::CertMsg{strong}));
 
     REQUIRE(member.step() == 1);
-    REQUIRE(member.admitted().count(subject) == 1);
+    REQUIRE(member.view().is_member(subject));
 }
 
 TEST_CASE("members sign only at or above their minimum epoch", "[join]")
@@ -385,7 +392,7 @@ TEST_CASE("members sign only at or above their minimum epoch", "[join]")
     auto created = ztm::Verifier::create(keys, 1, 10);
     REQUIRE(created);
     ztm::MemberNode member(
-        std::move(nodes[0]), member_transport, std::move(*created.verifier), {requester});
+        std::move(nodes[0]), member_transport, std::move(*created.verifier), {requester}, {});
 
     requester_transport.send(
         member_transport.identity(), ztm::encode_message(ztm::JoinReq{requester, 9}));
@@ -589,7 +596,8 @@ TEST_CASE("a JOIN_REQ whose source is not the subject gets no SHARE", "[join][se
         ztm::Node(std::move(member_keypair)),
         member_transport,
         std::move(*verifier.verifier),
-        std::set<ztm::PublicKey>{subject});
+        std::set<ztm::PublicKey>{subject},
+        {});
 
     const auto request = ztm::encode_message(ztm::JoinReq{subject, epoch});
 

@@ -503,7 +503,8 @@ TrialResult run_trial(const Options& options, std::uint32_t loss_permille, std::
             ztm::Node(std::move(member_keypairs[slot])),
             *member_counting.back(),
             std::move(*verifier.verifier),
-            allowlist));
+            allowlist,
+            std::set<ztm::PublicKey>{}));
     }
 
     ztm::InMemoryTransport joiner_inner(hub, joiner_keypair.public_key);
@@ -631,7 +632,8 @@ Outcome run_exp2_join(const Options& options,
             ztm::Node(std::move(member_keypairs[slot])),
             *member_faulty.back(),
             std::move(*verifier.verifier),
-            allowlist));
+            allowlist,
+            std::set<ztm::PublicKey>{}));
     }
 
     ztm::KeyPair joiner_keypair = subject == Exp2Subject::attacker

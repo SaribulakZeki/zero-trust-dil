@@ -88,7 +88,8 @@ public:
                 ztm::Node(std::move(member_keypairs_[i])),
                 *member_faulty_.back(),
                 std::move(*verifier.verifier),
-                allowlist_));
+                allowlist_,
+                std::set<ztm::PublicKey>{}));
         }
 
         joiner_inner_ = std::make_unique<ztm::InMemoryTransport>(hub_, joiner_key_);
