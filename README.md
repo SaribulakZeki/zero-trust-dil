@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first in-process experiment (admission latency vs loss). [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -116,6 +116,14 @@ Experiment 1 runs the join protocol in-process over `InMemoryTransport` with det
 
 It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one row per trial), `exp1_summary.csv` (joined/failed/horizon counts plus integer median, p95, and mean admission time), and `exp1.config` (every parameter, the seed, and the commit string). Every run is driven by a seeded RNG; the same seed and commit reproduce byte-identical files, which `tests/exp_determinism.sh` checks in CTest.
 
+Experiment 2 sweeps the threshold `t` and the number of compromised members `f`:
+
+```sh
+./build/bin/ztm_experiment exp2 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m4-exp2
+```
+
+It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.config`. Compromised members are ordinary `MemberNode`s whose allowlist holds only the attacker subject; honest members allow only the legitimate subject. At 0% loss, CTest enforces the analytic boundary: the attacker joins exactly when `f >= t`, and the legitimate node joins exactly when `n - f >= t`.
+
 ## Project structure
 
 ```
@@ -130,7 +138,7 @@ It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one 
 ├── include/ztm/        # public headers
 ├── src/                # library implementation
 ├── apps/               # ztm_provision, ztm_node, ztm_experiment, app-only SystemClock
-├── tests/              # Catch2 tests, e2e.sh, exp_determinism.sh
+├── tests/              # Catch2 tests, e2e.sh, exp_determinism.sh, exp2_matrix.sh
 └── results/            # generated experiment artifacts (git-ignored)
 ```
 
@@ -138,7 +146,8 @@ It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one 
 
 - Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
-- Determinism test: `tests/exp_determinism.sh` runs Experiment 1 twice with the same seed and compares every output byte for byte, then checks that a different seed changes the trials CSV and that loss never improves admission.
+- Determinism test: `tests/exp_determinism.sh` runs Experiments 1 and 2 twice with the same seed and compares every output byte for byte, then checks that a different Experiment 1 seed changes the trials CSV and that loss never improves admission.
+- Boundary test: `tests/exp2_matrix.sh` runs Experiment 2 at 0% loss and checks every `(t, f)` cell against the analytic attacker and legitimate join conditions.
 - Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
 ## Scope and limitations

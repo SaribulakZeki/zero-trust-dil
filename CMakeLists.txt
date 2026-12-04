@@ -178,3 +178,9 @@ add_test(NAME exp_determinism
             "$<TARGET_FILE:ztm_experiment>"
 )
 set_tests_properties(exp_determinism PROPERTIES TIMEOUT 120)
+
+add_test(NAME exp2_matrix
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/exp2_matrix.sh"
+            "$<TARGET_FILE:ztm_experiment>"
+)
+set_tests_properties(exp2_matrix PROPERTIES TIMEOUT 120)

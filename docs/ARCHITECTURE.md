@@ -44,7 +44,7 @@
 | `ztm_node` | Process entry point: member loop until `SIGINT`/`SIGTERM`, or joiner loop that exits `0`/`1`. |
 | `SystemClock` | App-only monotonic clock; protocol code still uses the injected `Clock`. |
 | `FaultyTransport` | Decorator that injects loss, delay, jitter, and partitions deterministically. |
-| Experiment harness | `ztm_experiment`: runs trials in-process over `InMemoryHub` + `FaultyTransport` + `ManualClock`, derives node keys from the experiment seed, and writes per-trial CSV, summary CSV, and a key=value config. |
+| Experiment harness | `ztm_experiment`: runs Experiments 1 and 2 in-process over `InMemoryHub` + `FaultyTransport` + `ManualClock`, derives node keys from the experiment seed, and writes per-trial/summary/matrix CSV plus a key=value config. |
 
 ## 4. Cryptographic building blocks
 

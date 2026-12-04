@@ -22,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -34,10 +35,24 @@ constexpr std::array<std::uint32_t, 4> kLossSweep{0, 100, 300, 500};
 constexpr std::uint64_t kMaxTrials = 1'000'000;
 constexpr std::uint64_t kMaxHorizonMs = 1'000'000'000;
 constexpr std::uint64_t kMaxMembers = 64;
+constexpr std::string_view kExp1Tag = "ztm-exp1-node";
+constexpr std::string_view kExp2Tag = "ztm-exp2-node";
+
+enum class Experiment {
+    exp1,
+    exp2,
+};
 
 enum class NodeRole : std::uint8_t {
     member = 0,
     joiner = 1,
+    attacker = 2,
+    legitimate = 3,
+};
+
+enum class Exp2Subject {
+    attacker,
+    legitimate,
 };
 
 enum class Outcome {
@@ -47,6 +62,7 @@ enum class Outcome {
 };
 
 struct Options {
+    Experiment experiment = Experiment::exp1;
     std::uint64_t trials = 0;
     std::uint64_t seed = 0;
     bool have_seed = false;
@@ -54,6 +70,9 @@ struct Options {
     std::string out;
     std::uint64_t members = 5;
     std::uint64_t threshold = 3;
+    bool have_threshold = false;
+    std::uint32_t loss_permille = 0;
+    bool have_loss_permille = false;
     std::uint64_t delay_ms = 20;
     std::uint64_t jitter_ms = 10;
     std::uint64_t timeout_ms = 200;
@@ -85,6 +104,14 @@ struct LossSummary {
     std::optional<std::uint64_t> median_ms;
     std::optional<std::uint64_t> p95_ms;
     std::optional<std::uint64_t> mean_ms;
+};
+
+struct MatrixRow {
+    std::uint64_t threshold = 0;
+    std::uint64_t compromised = 0;
+    std::uint64_t trials = 0;
+    std::uint64_t attack_joined = 0;
+    std::uint64_t legit_joined = 0;
 };
 
 // Counts protocol-level sends above the FaultyTransport, so injected drops are
@@ -126,8 +153,17 @@ void print_usage(std::ostream& out, const char* program)
         << "       [--max-timeout-ms 3000] [--jitter-permille 100]\n"
         << "       [--tick-ms 5] [--horizon-ms 60000]\n"
         << "\n"
-        << "  Sweeps loss_permille over 0, 100, 300, 500 and writes\n"
-        << "  exp1_trials.csv, exp1_summary.csv, and exp1.config to <dir>.\n";
+        << "       " << program
+        << " exp2 --trials N --seed S --commit <string> --out <dir>\n"
+        << "       [--members 5] [--loss-permille 0] [--delay-ms 20] [--jitter-ms 10]\n"
+        << "       [--timeout-ms 200] [--backoff 2] [--max-retries 6]\n"
+        << "       [--max-timeout-ms 3000] [--jitter-permille 100]\n"
+        << "       [--tick-ms 5] [--horizon-ms 60000]\n"
+        << "\n"
+        << "  exp1 sweeps loss_permille over 0, 100, 300, 500 and writes\n"
+        << "  exp1_trials.csv, exp1_summary.csv, and exp1.config to <dir>.\n"
+        << "  exp2 sweeps t in 1..members and f in 0..members and writes\n"
+        << "  exp2_matrix.csv and exp2.config to <dir>.\n";
 }
 
 bool parse_u64(const std::string& text, std::uint64_t& value)
@@ -177,9 +213,24 @@ bool validate_options(const Options& options, std::string& error)
         error = "--members must be in 1..64";
         return false;
     }
-    if (options.threshold < 1 || options.threshold > options.members) {
-        error = "--threshold must be in 1..members";
-        return false;
+    if (options.experiment == Experiment::exp1) {
+        if (options.have_loss_permille) {
+            error = "--loss-permille is only valid for exp2";
+            return false;
+        }
+        if (options.threshold < 1 || options.threshold > options.members) {
+            error = "--threshold must be in 1..members";
+            return false;
+        }
+    } else {
+        if (options.have_threshold) {
+            error = "--threshold is not used by exp2; t is swept 1..members";
+            return false;
+        }
+        if (options.loss_permille > 1000) {
+            error = "--loss-permille must be at most 1000";
+            return false;
+        }
     }
     if (options.jitter_ms == std::numeric_limits<std::uint64_t>::max()) {
         error = "--jitter-ms is too large";
@@ -229,7 +280,11 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error)
         options.help = true;
         return true;
     }
-    if (experiment != "exp1") {
+    if (experiment == "exp1") {
+        options.experiment = Experiment::exp1;
+    } else if (experiment == "exp2") {
+        options.experiment = Experiment::exp2;
+    } else {
         error = "unknown experiment " + experiment;
         return false;
     }
@@ -277,6 +332,13 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error)
                 error = "invalid --threshold";
                 return false;
             }
+            options.have_threshold = true;
+        } else if (argument == "--loss-permille") {
+            if (!next_value(text) || !parse_u32(text, options.loss_permille)) {
+                error = "invalid --loss-permille";
+                return false;
+            }
+            options.have_loss_permille = true;
         } else if (argument == "--delay-ms") {
             if (!next_value(text) || !parse_u64(text, options.delay_ms)) {
                 error = "invalid --delay-ms";
@@ -342,12 +404,12 @@ void append_u64(std::vector<std::uint8_t>& out, std::uint64_t value)
 }
 
 std::array<std::uint8_t, crypto_sign_SEEDBYTES> derive_node_seed(
+    std::string_view tag,
     std::uint64_t experiment_seed,
     std::uint64_t trial,
     NodeRole role,
     std::uint64_t index)
 {
-    static const std::string tag = "ztm-exp1-node";
     std::vector<std::uint8_t> material;
     material.reserve(tag.size() + 8 + 8 + 1 + 8);
     material.insert(material.end(), tag.begin(), tag.end());
@@ -366,6 +428,18 @@ std::array<std::uint8_t, crypto_sign_SEEDBYTES> derive_node_seed(
         throw std::runtime_error("seed derivation failed");
     }
     return seed;
+}
+
+ztm::KeyPair derive_keypair(std::string_view tag,
+                            std::uint64_t experiment_seed,
+                            std::uint64_t trial,
+                            NodeRole role,
+                            std::uint64_t index)
+{
+    auto seed = derive_node_seed(tag, experiment_seed, trial, role, index);
+    auto keypair = ztm::keypair_from_seed(seed);
+    sodium_memzero(seed.data(), seed.size());
+    return keypair;
 }
 
 const char* outcome_name(Outcome outcome)
@@ -392,16 +466,14 @@ TrialResult run_trial(const Options& options, std::uint32_t loss_permille, std::
     std::vector<ztm::KeyPair> member_keypairs;
     std::set<ztm::PublicKey> member_keys;
     for (std::uint64_t index = 0; index < options.members; ++index) {
-        auto seed = derive_node_seed(options.seed, trial, NodeRole::member, index);
-        auto keypair = ztm::keypair_from_seed(seed);
-        sodium_memzero(seed.data(), seed.size());
+        auto keypair =
+            derive_keypair(kExp1Tag, options.seed, trial, NodeRole::member, index);
         member_keys.insert(keypair.public_key);
         member_keypairs.push_back(std::move(keypair));
     }
 
-    auto joiner_seed = derive_node_seed(options.seed, trial, NodeRole::joiner, 0);
-    auto joiner_keypair = ztm::keypair_from_seed(joiner_seed);
-    sodium_memzero(joiner_seed.data(), joiner_seed.size());
+    auto joiner_keypair =
+        derive_keypair(kExp1Tag, options.seed, trial, NodeRole::joiner, 0);
 
     const std::set<ztm::PublicKey> allowlist{joiner_keypair.public_key};
 
@@ -499,6 +571,147 @@ TrialResult run_trial(const Options& options, std::uint32_t loss_permille, std::
         }
     }
     return result;
+}
+
+// One attacker or legitimate join attempt with the compromised/honest split
+// described in the Experiment 2 decision row. Each call owns a fresh hub,
+// network, and clock.
+Outcome run_exp2_join(const Options& options,
+                      std::uint64_t trial,
+                      std::uint64_t threshold,
+                      std::uint64_t compromised,
+                      Exp2Subject subject)
+{
+    const std::uint64_t trial_seed = options.seed + trial;
+    ztm::InMemoryHub hub;
+    ztm::ManualClock clock;
+    ztm::FaultNetwork net(
+        ztm::FaultConfig{trial_seed, options.loss_permille, options.delay_ms, options.jitter_ms});
+
+    std::vector<ztm::KeyPair> member_keypairs;
+    std::set<ztm::PublicKey> member_keys;
+    for (std::uint64_t index = 0; index < options.members; ++index) {
+        auto keypair =
+            derive_keypair(kExp2Tag, options.seed, trial, NodeRole::member, index);
+        member_keys.insert(keypair.public_key);
+        member_keypairs.push_back(std::move(keypair));
+    }
+
+    auto attacker_keypair =
+        derive_keypair(kExp2Tag, options.seed, trial, NodeRole::attacker, 0);
+    auto legitimate_keypair =
+        derive_keypair(kExp2Tag, options.seed, trial, NodeRole::legitimate, 0);
+    const ztm::PublicKey attacker_key = attacker_keypair.public_key;
+    const ztm::PublicKey legitimate_key = legitimate_keypair.public_key;
+
+    std::vector<std::unique_ptr<ztm::InMemoryTransport>> member_inner;
+    std::vector<std::unique_ptr<ztm::FaultyTransport>> member_faulty;
+    std::vector<std::unique_ptr<ztm::MemberNode>> members;
+    member_inner.reserve(static_cast<std::size_t>(options.members));
+    member_faulty.reserve(static_cast<std::size_t>(options.members));
+    members.reserve(static_cast<std::size_t>(options.members));
+
+    for (std::uint64_t index = 0; index < options.members; ++index) {
+        const auto slot = static_cast<std::size_t>(index);
+        const ztm::PublicKey identity = member_keypairs[slot].public_key;
+        member_inner.push_back(std::make_unique<ztm::InMemoryTransport>(hub, identity));
+        member_faulty.push_back(std::make_unique<ztm::FaultyTransport>(
+            *member_inner.back(), net, identity, clock));
+
+        const std::set<ztm::PublicKey> allowlist =
+            index < compromised ? std::set<ztm::PublicKey>{attacker_key}
+                                : std::set<ztm::PublicKey>{legitimate_key};
+
+        auto verifier = ztm::Verifier::create(
+            member_keys, static_cast<std::size_t>(threshold), 1);
+        if (!verifier) {
+            throw std::runtime_error("invalid verifier configuration");
+        }
+        members.push_back(std::make_unique<ztm::MemberNode>(
+            ztm::Node(std::move(member_keypairs[slot])),
+            *member_faulty.back(),
+            std::move(*verifier.verifier),
+            allowlist));
+    }
+
+    ztm::KeyPair joiner_keypair = subject == Exp2Subject::attacker
+                                      ? std::move(attacker_keypair)
+                                      : std::move(legitimate_keypair);
+    ztm::InMemoryTransport joiner_inner(hub, joiner_keypair.public_key);
+    ztm::FaultyTransport joiner_faulty(joiner_inner, net, joiner_keypair.public_key, clock);
+
+    const ztm::RetryPolicy policy{options.timeout_ms,
+                                  options.max_timeout_ms,
+                                  options.backoff,
+                                  options.max_retries,
+                                  options.jitter_permille};
+
+    ztm::Joiner joiner(ztm::Node(std::move(joiner_keypair)),
+                       joiner_faulty,
+                       member_keys,
+                       static_cast<std::size_t>(threshold),
+                       1,
+                       clock,
+                       policy,
+                       trial_seed);
+
+    joiner.start();
+
+    for (;;) {
+        clock.advance(options.tick_ms);
+        joiner_faulty.flush();
+        for (auto& faulty : member_faulty) {
+            faulty->flush();
+        }
+
+        joiner.step();
+        for (auto& member : members) {
+            member->step();
+        }
+
+        if (joiner.joined()) {
+            return Outcome::joined;
+        }
+        if (joiner.state() == ztm::JoinState::failed) {
+            return Outcome::failed;
+        }
+        if (clock.now_ms() >= options.horizon_ms) {
+            return Outcome::horizon;
+        }
+    }
+}
+
+std::vector<MatrixRow> run_exp2_matrix(const Options& options)
+{
+    std::vector<MatrixRow> matrix;
+    matrix.reserve(static_cast<std::size_t>(options.members * (options.members + 1)));
+    for (std::uint64_t threshold = 1; threshold <= options.members; ++threshold) {
+        for (std::uint64_t compromised = 0; compromised <= options.members;
+             ++compromised) {
+            MatrixRow row;
+            row.threshold = threshold;
+            row.compromised = compromised;
+            row.trials = options.trials;
+            for (std::uint64_t trial = 0; trial < options.trials; ++trial) {
+                if (run_exp2_join(options,
+                                  trial,
+                                  threshold,
+                                  compromised,
+                                  Exp2Subject::attacker) == Outcome::joined) {
+                    ++row.attack_joined;
+                }
+                if (run_exp2_join(options,
+                                  trial,
+                                  threshold,
+                                  compromised,
+                                  Exp2Subject::legitimate) == Outcome::joined) {
+                    ++row.legit_joined;
+                }
+            }
+            matrix.push_back(row);
+        }
+    }
+    return matrix;
 }
 
 std::optional<std::uint64_t> median_of(std::vector<std::uint64_t> values)
@@ -647,6 +860,85 @@ bool write_config(const std::filesystem::path& path, const Options& options)
     return static_cast<bool>(out);
 }
 
+bool write_exp2_matrix(const std::filesystem::path& path,
+                       const std::vector<MatrixRow>& matrix)
+{
+    std::ofstream out(path);
+    if (!out) {
+        return false;
+    }
+    out << "t,f,trials,attack_joined,legit_joined\n";
+    for (const auto& row : matrix) {
+        out << row.threshold << ',' << row.compromised << ',' << row.trials << ','
+            << row.attack_joined << ',' << row.legit_joined << '\n';
+    }
+    return static_cast<bool>(out);
+}
+
+bool write_exp2_config(const std::filesystem::path& path, const Options& options)
+{
+    std::ofstream out(path);
+    if (!out) {
+        return false;
+    }
+    out << "experiment=exp2\n"
+        << "commit=" << options.commit << '\n'
+        << "seed=" << options.seed << '\n'
+        << "trials=" << options.trials << '\n'
+        << "members=" << options.members << '\n'
+        << "loss_permille=" << options.loss_permille << '\n'
+        << "delay_ms=" << options.delay_ms << '\n'
+        << "jitter_ms=" << options.jitter_ms << '\n'
+        << "timeout_ms=" << options.timeout_ms << '\n'
+        << "backoff=" << options.backoff << '\n'
+        << "max_retries=" << options.max_retries << '\n'
+        << "max_timeout_ms=" << options.max_timeout_ms << '\n'
+        << "jitter_permille=" << options.jitter_permille << '\n'
+        << "tick_ms=" << options.tick_ms << '\n'
+        << "horizon_ms=" << options.horizon_ms << '\n'
+        << "threshold_values=1.." << options.members << '\n'
+        << "compromised_values=0.." << options.members << '\n';
+    return static_cast<bool>(out);
+}
+
+bool run_exp1_experiment(const Options& options)
+{
+    std::vector<TrialResult> results;
+    results.reserve(kLossSweep.size() * static_cast<std::size_t>(options.trials));
+    for (const auto loss : kLossSweep) {
+        for (std::uint64_t trial = 0; trial < options.trials; ++trial) {
+            results.push_back(run_trial(options, loss, trial));
+        }
+    }
+
+    const auto dir = std::filesystem::path(options.out);
+    if (!write_trials_csv(dir / "exp1_trials.csv", results) ||
+        !write_summary_csv(dir / "exp1_summary.csv", summarize(results)) ||
+        !write_config(dir / "exp1.config", options)) {
+        std::cerr << "error: cannot write output files in " << options.out << '\n';
+        return false;
+    }
+
+    std::cout << "exp1: " << results.size() << " trials written to " << options.out
+              << '\n';
+    return true;
+}
+
+bool run_exp2_experiment(const Options& options)
+{
+    const auto matrix = run_exp2_matrix(options);
+    const auto dir = std::filesystem::path(options.out);
+    if (!write_exp2_matrix(dir / "exp2_matrix.csv", matrix) ||
+        !write_exp2_config(dir / "exp2.config", options)) {
+        std::cerr << "error: cannot write output files in " << options.out << '\n';
+        return false;
+    }
+
+    std::cout << "exp2: " << matrix.size() << " cells written to " << options.out
+              << '\n';
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -676,25 +968,10 @@ int main(int argc, char** argv)
     }
 
     try {
-        std::vector<TrialResult> results;
-        results.reserve(kLossSweep.size() * static_cast<std::size_t>(options.trials));
-        for (const auto loss : kLossSweep) {
-            for (std::uint64_t trial = 0; trial < options.trials; ++trial) {
-                results.push_back(run_trial(options, loss, trial));
-            }
-        }
-
-        const auto dir = std::filesystem::path(options.out);
-        if (!write_trials_csv(dir / "exp1_trials.csv", results) ||
-            !write_summary_csv(dir / "exp1_summary.csv", summarize(results)) ||
-            !write_config(dir / "exp1.config", options)) {
-            std::cerr << "error: cannot write output files in " << options.out << '\n';
-            return 1;
-        }
-
-        std::cout << "exp1: " << results.size() << " trials written to " << options.out
-                  << '\n';
-        return 0;
+        const bool ok = options.experiment == Experiment::exp1
+                            ? run_exp1_experiment(options)
+                            : run_exp2_experiment(options);
+        return ok ? 0 : 1;
     } catch (const std::exception& exception) {
         std::cerr << "error: " << exception.what() << '\n';
         return 1;
