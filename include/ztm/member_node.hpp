@@ -30,6 +30,10 @@ public:
     // envelopes were processed. Non-blocking and deterministic.
     std::size_t step();
 
+    // Sends SYNC_REQ with the current view digest to every other genesis
+    // member. The caller drives anti-entropy; there are no sync timers.
+    void request_sync();
+
     PublicKey identity() const noexcept;
 
     const MembershipView& view() const noexcept;
@@ -40,6 +44,8 @@ private:
     void handle_cert(const CertMsg& message);
     void handle_revocation(const RevocationMsg& message);
     void handle_revoke_req(const Envelope& envelope, const RevokeReq& request);
+    void handle_sync_req(const Envelope& envelope, const SyncReq& request);
+    void send_sync_reply(const PublicKey& to);
 
     Node node_;
     Transport& transport_;
@@ -47,6 +53,7 @@ private:
     MembershipView view_;
     std::set<PublicKey> allowlist_;
     std::set<PublicKey> distrust_;
+    std::set<PublicKey> sync_answered_;
 };
 
 } // namespace ztm

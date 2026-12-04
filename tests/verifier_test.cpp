@@ -269,3 +269,12 @@ TEST_CASE("verifier exposes its configured minimum epoch", "[verifier]")
 
     REQUIRE(verifier.min_epoch() == 42);
 }
+
+TEST_CASE("verifier exposes the genesis member set read-only", "[verifier]")
+{
+    auto members = make_members(3);
+    auto verifier = make_verifier(members, 2, 0);
+
+    REQUIRE(verifier.members() == members.keys);
+    REQUIRE(verifier.threshold() == 2);
+}

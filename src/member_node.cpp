@@ -6,6 +6,11 @@
 #include <vector>
 
 namespace ztm {
+namespace {
+
+constexpr std::size_t kMaxSyncReplyItems = 64;
+
+} // namespace
 
 MemberNode::MemberNode(Node node,
                        Transport& transport,
@@ -28,10 +33,22 @@ std::size_t MemberNode::step()
         batch.push_back(std::move(*envelope));
     }
 
+    sync_answered_.clear();
     for (const auto& envelope : batch) {
         handle(envelope);
     }
     return batch.size();
+}
+
+void MemberNode::request_sync()
+{
+    const auto bytes = encode_message(SyncReq{view_.digest()});
+    for (const auto& member : verifier_.members()) {
+        if (member == node_.identity()) {
+            continue;
+        }
+        transport_.send(member, bytes);
+    }
 }
 
 PublicKey MemberNode::identity() const noexcept
@@ -65,6 +82,8 @@ void MemberNode::handle(const Envelope& envelope)
         handle_revocation(*revocation);
     } else if (const auto* request = std::get_if<RevokeReq>(&decoded.message)) {
         handle_revoke_req(envelope, *request);
+    } else if (const auto* request = std::get_if<SyncReq>(&decoded.message)) {
+        handle_sync_req(envelope, *request);
     }
     // SHARE messages are addressed to joiners; members ignore them.
 }
@@ -109,6 +128,52 @@ void MemberNode::handle_revoke_req(const Envelope& envelope, const RevokeReq& re
 
     const auto share = make_revocation_share(node_, request.subject);
     transport_.send(envelope.from, encode_message(RevokeShare{request.subject, share}));
+}
+
+void MemberNode::handle_sync_req(const Envelope& envelope, const SyncReq& request)
+{
+    if (verifier_.members().find(envelope.from) == verifier_.members().end()) {
+        return;
+    }
+    if (view_.is_revoked(envelope.from)) {
+        return;
+    }
+
+    // Only the first request from each sender in this step() batch is
+    // considered, so a sender cannot amplify one batch into many replies.
+    if (!sync_answered_.insert(envelope.from).second) {
+        return;
+    }
+    if (request.digest == view_.digest()) {
+        return;
+    }
+
+    send_sync_reply(envelope.from);
+}
+
+void MemberNode::send_sync_reply(const PublicKey& to)
+{
+    std::size_t items = 0;
+    for (const auto& revocation : view_.revocations()) {
+        if (items == kMaxSyncReplyItems) {
+            break;
+        }
+        transport_.send(to, encode_message(RevocationMsg{revocation}));
+        ++items;
+    }
+    if (items < kMaxSyncReplyItems) {
+        for (const auto& certificate : view_.certificates()) {
+            if (items == kMaxSyncReplyItems) {
+                break;
+            }
+            transport_.send(to, encode_message(CertMsg{certificate}));
+            ++items;
+        }
+    }
+
+    // The responder's own digest lets the requester notice a remaining
+    // mismatch (for example, state beyond the reply cap) and answer back.
+    transport_.send(to, encode_message(SyncReq{view_.digest()}));
 }
 
 } // namespace ztm

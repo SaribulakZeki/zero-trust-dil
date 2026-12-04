@@ -149,6 +149,20 @@ TEST_CASE("REVOCATION has the documented byte layout", "[messages]")
     REQUIRE(expected[35] == 1);
 }
 
+TEST_CASE("SYNC_REQ has the documented byte layout", "[messages]")
+{
+    ztm::SyncReq request;
+    request.digest = patterned_key(0x00);
+
+    const auto bytes = ztm::encode_message(request);
+
+    REQUIRE(bytes.size() == 1 + 32);
+    REQUIRE(bytes[0] == 7);
+    for (std::size_t i = 0; i < request.digest.size(); ++i) {
+        REQUIRE(bytes[1 + i] == request.digest[i]);
+    }
+}
+
 TEST_CASE("JOIN_REQ round trip", "[messages]")
 {
     ztm::JoinReq request;
@@ -236,6 +250,18 @@ TEST_CASE("REVOCATION round trip", "[messages]")
     REQUIRE(value.revocation.sigs[0].sig == message.revocation.sigs[0].sig);
 }
 
+TEST_CASE("SYNC_REQ round trip", "[messages]")
+{
+    ztm::SyncReq request;
+    request.digest = patterned_key(0x91);
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(request));
+
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::SyncReq>(decoded.message);
+    REQUIRE(value.digest == request.digest);
+}
+
 TEST_CASE("decode rejects empty input", "[messages]")
 {
     const auto decoded = ztm::decode_message({});
@@ -246,7 +272,7 @@ TEST_CASE("decode rejects empty input", "[messages]")
 
 TEST_CASE("decode rejects an unknown type", "[messages]")
 {
-    for (const std::uint8_t type : {0, 7, 255}) {
+    for (const std::uint8_t type : {0, 8, 255}) {
         const auto decoded = ztm::decode_message({type});
         REQUIRE_FALSE(decoded);
         REQUIRE(decoded.error == ztm::MessageError::unknown_type);
@@ -427,6 +453,28 @@ TEST_CASE("decode rejects a REVOCATION with an unknown version", "[messages]")
     const auto decoded = ztm::decode_message(bytes);
     REQUIRE_FALSE(decoded);
     REQUIRE(decoded.error == ztm::MessageError::invalid_revocation);
+}
+
+TEST_CASE("decode rejects a truncated SYNC_REQ", "[messages]")
+{
+    ztm::SyncReq request;
+    request.digest = patterned_key(0x00);
+    auto bytes = ztm::encode_message(request);
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on a SYNC_REQ", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::SyncReq{});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
 }
 
 TEST_CASE("decode refuses an oversized revocation signature count", "[messages]")

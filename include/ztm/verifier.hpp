@@ -62,6 +62,8 @@ public:
 
     std::size_t threshold() const noexcept;
 
+    const std::set<PublicKey>& members() const noexcept;
+
 private:
     Verifier(std::set<PublicKey> members,
              std::size_t threshold,

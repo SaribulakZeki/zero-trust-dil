@@ -147,6 +147,14 @@ target_link_libraries(revocation_collector_test PRIVATE
 
 catch_discover_tests(revocation_collector_test)
 
+add_executable(sync_test tests/sync_test.cpp)
+target_link_libraries(sync_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(sync_test)
+
 add_executable(retry_test tests/retry_test.cpp)
 target_link_libraries(retry_test PRIVATE
     ztm_core

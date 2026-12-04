@@ -2,6 +2,7 @@
 
 #include "ztm/revocation.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <variant>
@@ -16,6 +17,7 @@ enum class MessageType : std::uint8_t {
     revoke_req = 4,
     revoke_share = 5,
     revocation = 6,
+    sync_req = 7,
 };
 
 struct JoinReq {
@@ -46,8 +48,17 @@ struct RevocationMsg {
     Revocation revocation{};
 };
 
-using Message =
-    std::variant<JoinReq, Share, CertMsg, RevokeReq, RevokeShare, RevocationMsg>;
+struct SyncReq {
+    std::array<std::uint8_t, crypto_generichash_BYTES> digest{};
+};
+
+using Message = std::variant<JoinReq,
+                             Share,
+                             CertMsg,
+                             RevokeReq,
+                             RevokeShare,
+                             RevocationMsg,
+                             SyncReq>;
 
 enum class MessageError {
     none = 0,

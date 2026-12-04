@@ -16,6 +16,7 @@ constexpr std::size_t kJoinReqPayloadSize = kKeySize + 8;
 constexpr std::size_t kSharePayloadSize = kKeySize + 8 + kKeySize + kSigSize;
 constexpr std::size_t kRevokeReqPayloadSize = kKeySize;
 constexpr std::size_t kRevokeSharePayloadSize = kKeySize + kKeySize + kSigSize;
+constexpr std::size_t kSyncReqPayloadSize = crypto_generichash_BYTES;
 
 // Minimum CANONICAL certificate payload: version + subject + epoch + sig count.
 constexpr std::size_t kMinCertSize = 1 + kKeySize + 8 + 2;
@@ -110,6 +111,15 @@ std::vector<std::uint8_t> encode_revocation_msg(const RevocationMsg& message)
     bytes.reserve(1 + payload.size());
     bytes.push_back(type_byte(MessageType::revocation));
     bytes.insert(bytes.end(), payload.begin(), payload.end());
+    return bytes;
+}
+
+std::vector<std::uint8_t> encode_sync_req(const SyncReq& request)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1 + kSyncReqPayloadSize);
+    bytes.push_back(type_byte(MessageType::sync_req));
+    bytes.insert(bytes.end(), request.digest.begin(), request.digest.end());
     return bytes;
 }
 
@@ -229,6 +239,21 @@ MessageDecodeResult decode_revocation_msg(const std::vector<std::uint8_t>& bytes
     return {Message{}, MessageError::invalid_revocation};
 }
 
+MessageDecodeResult decode_sync_req(const std::vector<std::uint8_t>& bytes)
+{
+    constexpr std::size_t kTotalSize = 1 + kSyncReqPayloadSize;
+    if (bytes.size() < kTotalSize) {
+        return {Message{}, MessageError::truncated};
+    }
+    if (bytes.size() > kTotalSize) {
+        return {Message{}, MessageError::trailing_bytes};
+    }
+
+    SyncReq request;
+    std::copy_n(bytes.begin() + 1, kSyncReqPayloadSize, request.digest.begin());
+    return {Message{request}, MessageError::none};
+}
+
 } // namespace
 
 std::vector<std::uint8_t> encode_message(const Message& message)
@@ -246,8 +271,10 @@ std::vector<std::uint8_t> encode_message(const Message& message)
                 return encode_revoke_req(value);
             } else if constexpr (std::is_same_v<T, RevokeShare>) {
                 return encode_revoke_share(value);
-            } else {
+            } else if constexpr (std::is_same_v<T, RevocationMsg>) {
                 return encode_revocation_msg(value);
+            } else {
+                return encode_sync_req(value);
             }
         },
         message);
@@ -272,6 +299,8 @@ MessageDecodeResult decode_message(const std::vector<std::uint8_t>& bytes)
         return decode_revoke_share(bytes);
     case MessageType::revocation:
         return decode_revocation_msg(bytes);
+    case MessageType::sync_req:
+        return decode_sync_req(bytes);
     }
 
     return {Message{}, MessageError::unknown_type};

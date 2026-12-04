@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view; part B1 adds the revocation request/share/broadcast flow, a retrying `RevocationCollector`, and a distrust-gated `MemberNode` backed by `MembershipView`. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view; part B1 adds the revocation request/share/broadcast flow, a retrying `RevocationCollector`, and a distrust-gated `MemberNode` backed by `MembershipView`; part B2 adds explicit pull-based state sync (`SYNC_REQ`), bounded deterministic replies, and convergence tests under loss. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -144,7 +144,7 @@ It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation message layouts and strict decoding, revocation encoding and threshold verification, the revocation collector (forged/duplicate/wrong-subject shares, retry failure, 30% loss), distrust-gated shares, revoked-sender hygiene, membership-view precedence and install-order independence, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation message layouts and strict decoding, revocation encoding and threshold verification, the revocation collector (forged/duplicate/wrong-subject shares, retry failure, 30% loss), distrust-gated shares, revoked-sender hygiene, membership-view precedence and install-order independence, `SYNC_REQ` layout and strict decoding, bounded sync replies, divergent-state convergence, non-member/revoked-sender rejection, convergence under 30% loss, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
 - Determinism test: `tests/exp_determinism.sh` runs Experiments 1 and 2 twice with the same seed and compares every output byte for byte, then checks that a different Experiment 1 seed changes the trials CSV and that loss never improves admission.
 - Boundary test: `tests/exp2_matrix.sh` runs Experiment 2 at 0% loss and checks every `(t, f)` cell against the analytic attacker and legitimate join conditions.

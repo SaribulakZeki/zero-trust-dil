@@ -39,7 +39,8 @@
 | `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries. |
 | `RevocationProtocol` | `REVOKE_REQ → REVOKE_SHARE → REVOCATION` exchange and broadcast. |
 | `RevocationCollector` | Initiator state machine for revocation: sends requests, retries on the injected clock, validates shares by signer and signature, assembles at `t`, verifies, and broadcasts once. |
-| `MemberNode` | Genesis member loop: answers `JOIN_REQ`/`REVOKE_REQ`, installs verified `CERT`/`REVOCATION` records into its `MembershipView`, drops traffic from revoked senders, and signs revocation shares only for its provisioned distrust set. |
+| `MemberNode` | Genesis member loop: answers `JOIN_REQ`/`REVOKE_REQ`/`SYNC_REQ`, installs verified `CERT`/`REVOCATION` records into its `MembershipView`, drops traffic from revoked senders, and signs revocation shares only for its provisioned distrust set. |
+| `SyncProtocol` | Explicit pull-based anti-entropy: `request_sync()` sends a view digest; a member with a different digest replies with bounded stored records plus its own digest. |
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
 | `ZmqTransport` | ZeroMQ implementation: one bound ROUTER plus one DEALER per configured peer; brokerless. |
 | `InMemoryTransport` | Loopback transport for unit tests. |
@@ -190,6 +191,16 @@ On reconnect, nodes run anti-entropy:
 5. Recompute the admitted set `A` and any per-subject epoch high-water marks.
 
 Merge is an idempotent set union with **revocation precedence**. It does not use wall-clock ordering. Given the same inputs, nodes converge on the same accepted sets.
+
+**Explicit sync protocol.** `MemberNode::request_sync()` is the only trigger; protocol code has no sync timer. It sends `SYNC_REQ` carrying the sender's `MembershipView` BLAKE2b digest to every other genesis member (the `Verifier` member set minus self). A recipient answers only when `envelope.from` is a genesis member, is not revoked, and its digest differs. The reply is sent to `envelope.from` and contains stored revocations first, then certificates sorted by subject and epoch, followed by the responder's own `SYNC_REQ`. Equal digests produce no reply traffic. The requester installs the records through the normal verified-install path and the two sides converge; the trailing digest lets the requester answer back when the reply was capped.
+
+| Message | Layout |
+|---|---|
+| `SYNC_REQ` (type 7) | `7 || digest[32]` (33 bytes) |
+
+The decoder is strict: empty input, truncation, trailing bytes, and unknown types return typed errors.
+
+**Sync limits.** Only the first `SYNC_REQ` from each sender in one `step()` batch is considered; duplicates are ignored. A reply carries at most 64 items (revocations first, then certificates), so state larger than the cap is not transferred in one exchange. A sender not in the genesis member set, or a revoked sender, gets no reply. `envelope.from` is unauthenticated, so a spoofed member identity can cause one bounded reply toward that member (reflection); closing that gap requires an authenticated transport. Real-process revocation tooling (a revoker role and periodic sync in the CLI) is out of scope for this milestone.
 
 **Conflict policy.** Two certificates for different keys are different subjects; both can be valid. The protocol does not enforce one identity per physical device. If a certificate loses signatures because a signer was revoked, the subject may fall below `t`; this is fail-secure and is listed as an open policy question.
 

@@ -40,6 +40,11 @@ std::size_t Verifier::threshold() const noexcept
     return threshold_;
 }
 
+const std::set<PublicKey>& Verifier::members() const noexcept
+{
+    return members_;
+}
+
 CertificateVerifyResult Verifier::verify_certificate(const Certificate& certificate) const
 {
     if (certificate.sigs.size() > MAX_SIGS) {
