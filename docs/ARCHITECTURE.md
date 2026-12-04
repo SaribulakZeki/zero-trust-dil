@@ -1,6 +1,6 @@
 # Architecture
 
-> **Status: research prototype.** M1–M4 and M5 parts A/B1 are implemented; the partition/merge exchange and Experiment 3 remain. [PLAN.md](../PLAN.md) tracks what is done and what remains.
+> **Status: research prototype.** M1–M4 and M5 are implemented, including the partition/merge schedule and Experiment 3. [PLAN.md](../PLAN.md) tracks what is done and what remains.
 
 ## 1. Goals and principles
 

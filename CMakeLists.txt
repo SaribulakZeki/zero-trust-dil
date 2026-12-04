@@ -155,6 +155,14 @@ target_link_libraries(sync_test PRIVATE
 
 catch_discover_tests(sync_test)
 
+add_executable(partition_test tests/partition_test.cpp)
+target_link_libraries(partition_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(partition_test)
+
 add_executable(retry_test tests/retry_test.cpp)
 target_link_libraries(retry_test PRIVATE
     ztm_core

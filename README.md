@@ -2,7 +2,7 @@
 
 A C++17 research prototype for **threshold-signed membership certificates** in disconnected, degraded, or contested networks.
 
-> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view; part B1 adds the revocation request/share/broadcast flow, a retrying `RevocationCollector`, and a distrust-gated `MemberNode` backed by `MembershipView`; part B2 adds explicit pull-based state sync (`SYNC_REQ`), bounded deterministic replies, and convergence tests under loss. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
+> **Status: research prototype.** M1–M3 are implemented: libsodium crypto, certificates, the join protocol, and a real ZeroMQ multi-process run. M4 adds deterministic fault injection and the first two in-process experiments (admission latency vs loss, and attack success vs `f` and `t`). M5 part A adds threshold-signed revocation records and a deterministic membership view; part B1 adds the revocation request/share/broadcast flow, a retrying `RevocationCollector`, and a distrust-gated `MemberNode` backed by `MembershipView`; part B2 adds explicit pull-based state sync (`SYNC_REQ`), bounded deterministic replies, and convergence tests under loss; part C adds the partitioned-admission/merge schedule and Experiment 3. [PLAN.md](PLAN.md) is the shared source of truth for progress and decisions.
 
 ## Problem
 
@@ -124,6 +124,14 @@ Experiment 2 sweeps the threshold `t` and the number of compromised members `f`:
 
 It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.config`. Compromised members are ordinary `MemberNode`s whose allowlist holds only the attacker subject; honest members allow only the legitimate subject. At 0% loss, CTest enforces the analytic boundary: the attacker joins exactly when `f >= t`, and the legitimate node joins exactly when `n - f >= t`.
 
+Experiment 3 partitions six members into two groups of three, lets each side act independently, heals the partition, and drives explicit sync rounds until the views converge:
+
+```sh
+./build/bin/ztm_experiment exp3 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m5-exp3
+```
+
+It sweeps `both_admit` (side A admits Y, side B admits Z) and `admit_vs_revoke` (side A admits X while side B distrusts and revokes X) over 0%, 10%, and 30% loss. `exp3_trials.csv` records the outcome (`converged`, `setup_failed`, or `horizon`), virtual convergence time after `heal()`, whether the views diverged at heal, final-state safety, and message counts; `exp3_summary.csv` aggregates per scenario and loss; `exp3.config` records every parameter. Convergence means all six member digests are equal and the scenario's expected membership holds at every member. The exposure window (how long a revoked node is still trusted by some members) is out of scope and is not measured.
+
 ## Project structure
 
 ```
@@ -144,9 +152,9 @@ It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.
 
 ## Testing
 
-- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation message layouts and strict decoding, revocation encoding and threshold verification, the revocation collector (forged/duplicate/wrong-subject shares, retry failure, 30% loss), distrust-gated shares, revoked-sender hygiene, membership-view precedence and install-order independence, `SYNC_REQ` layout and strict decoding, bounded sync replies, divergent-state convergence, non-member/revoked-sender rejection, convergence under 30% loss, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
+- Catch2 unit tests: signature verification, duplicate-signer rejection, insufficient signatures, replay/epoch handling, revocation message layouts and strict decoding, revocation encoding and threshold verification, the revocation collector (forged/duplicate/wrong-subject shares, retry failure, 30% loss), distrust-gated shares, revoked-sender hygiene, membership-view precedence and install-order independence, `SYNC_REQ` layout and strict decoding, bounded sync replies, divergent-state convergence, non-member/revoked-sender rejection, convergence under 30% loss, partitioned admission/revocation merge, minority-side join failure, sync-only convergence under 30% loss, the join state machine, retry caps, transport framing, seeded key derivation, and deterministic fault injection (loss, delay, jitter, partitions, trace digests).
 - Integration test: `tests/e2e.sh` starts 5 real member processes over ZeroMQ with `t=3`, joins with all 5 up, joins again with one member offline, and confirms a third joiner fails with only 2 members.
-- Determinism test: `tests/exp_determinism.sh` runs Experiments 1 and 2 twice with the same seed and compares every output byte for byte, then checks that a different Experiment 1 seed changes the trials CSV and that loss never improves admission.
+- Determinism test: `tests/exp_determinism.sh` runs Experiments 1, 2, and 3 twice with the same seed and compares every output byte for byte, then checks that different seeds change the trials CSV, that loss never improves admission, and that every Experiment 3 loss-0 trial converges with `safety_ok=1` and `diverged_at_heal=1`.
 - Boundary test: `tests/exp2_matrix.sh` runs Experiment 2 at 0% loss and checks every `(t, f)` cell against the analytic attacker and legitimate join conditions.
 - Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
