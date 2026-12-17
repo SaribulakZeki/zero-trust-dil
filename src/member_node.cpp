@@ -77,9 +77,9 @@ void MemberNode::handle(const Envelope& envelope)
     if (const auto* request = std::get_if<JoinReq>(&decoded.message)) {
         handle_join_req(envelope, *request);
     } else if (const auto* cert = std::get_if<CertMsg>(&decoded.message)) {
-        handle_cert(*cert);
+        handle_cert(envelope.from, *cert);
     } else if (const auto* revocation = std::get_if<RevocationMsg>(&decoded.message)) {
-        handle_revocation(*revocation);
+        handle_revocation(envelope.from, *revocation);
     } else if (const auto* request = std::get_if<RevokeReq>(&decoded.message)) {
         handle_revoke_req(envelope, *request);
     } else if (const auto* request = std::get_if<SyncReq>(&decoded.message)) {
@@ -110,14 +110,28 @@ void MemberNode::handle_join_req(const Envelope& envelope, const JoinReq& reques
     transport_.send(envelope.from, encode_message(Share{request.subject, request.epoch, share}));
 }
 
-void MemberNode::handle_cert(const CertMsg& message)
+void MemberNode::handle_cert(const PublicKey& from, const CertMsg& message)
 {
-    view_.install_certificate(message.certificate);
+    const auto result = view_.install_certificate(message.certificate);
+    if (result.status == InstallStatus::installed ||
+        result.status == InstallStatus::unchanged) {
+        transport_.send(from,
+                        encode_message(Ack{AckKind::cert,
+                                           message.certificate.subject,
+                                           message.certificate.epoch}));
+    }
 }
 
-void MemberNode::handle_revocation(const RevocationMsg& message)
+void MemberNode::handle_revocation(const PublicKey& from, const RevocationMsg& message)
 {
-    view_.install_revocation(message.revocation);
+    const auto result = view_.install_revocation(message.revocation);
+    if (result.status == InstallStatus::installed ||
+        result.status == InstallStatus::unchanged) {
+        transport_.send(from,
+                        encode_message(Ack{AckKind::revocation,
+                                           message.revocation.subject,
+                                           0}));
+    }
 }
 
 void MemberNode::handle_revoke_req(const Envelope& envelope, const RevokeReq& request)

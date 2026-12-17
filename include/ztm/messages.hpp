@@ -18,6 +18,7 @@ enum class MessageType : std::uint8_t {
     revoke_share = 5,
     revocation = 6,
     sync_req = 7,
+    ack = 8,
 };
 
 struct JoinReq {
@@ -52,13 +53,25 @@ struct SyncReq {
     std::array<std::uint8_t, crypto_generichash_BYTES> digest{};
 };
 
+enum class AckKind : std::uint8_t {
+    cert = 1,
+    revocation = 2,
+};
+
+struct Ack {
+    AckKind kind = AckKind::cert;
+    PublicKey subject{};
+    std::uint64_t epoch = 0;
+};
+
 using Message = std::variant<JoinReq,
                              Share,
                              CertMsg,
                              RevokeReq,
                              RevokeShare,
                              RevocationMsg,
-                             SyncReq>;
+                             SyncReq,
+                             Ack>;
 
 enum class MessageError {
     none = 0,
@@ -68,6 +81,8 @@ enum class MessageError {
     trailing_bytes,
     invalid_certificate,
     invalid_revocation,
+    unknown_ack_kind,
+    invalid_ack_epoch,
 };
 
 struct MessageDecodeResult {

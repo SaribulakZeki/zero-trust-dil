@@ -23,8 +23,9 @@ enum class RevocationState {
 
 // Drives the initiating side of the revocation exchange: sends REVOKE_REQ,
 // retries on the injected clock, collects REVOKE_SHARE messages, and broadcasts
-// a REVOCATION once the assembled record verifies. Mirrors Joiner's retry
-// schedule without sharing its implementation.
+// a REVOCATION once the assembled record verifies. After that it retransmits
+// the REVOCATION to members that have not ACKed, with its own bounded retry
+// budget. Mirrors Joiner's retry schedule without sharing its implementation.
 class RevocationCollector {
 public:
     // Throws std::invalid_argument unless 1 <= threshold <= members.size() and
@@ -61,17 +62,29 @@ public:
 
     PublicKey subject() const noexcept;
 
-    // std::nullopt when no retry is scheduled (done, failed, or complete).
+    // std::nullopt when no retry is scheduled (failed, or delivery complete).
     std::optional<std::uint64_t> next_deadline_ms() const noexcept;
 
     std::uint32_t retries() const noexcept;
 
+    std::size_t acked_count() const noexcept;
+
+    // True once every member has ACKed the final REVOCATION, or after the
+    // delivery retry budget is exhausted. False while collecting or failed.
+    bool delivery_complete() const noexcept;
+
+    bool delivery_exhausted() const noexcept;
+
 private:
     void handle(const Envelope& envelope);
     void handle_share(const RevokeShare& share);
+    void handle_ack(const PublicKey& from, const Ack& ack);
     void try_finalize();
     void send_revoke_requests(bool skip_answered);
+    void send_revocation(bool skip_acked);
+    void begin_delivery();
     void apply_deadline();
+    void apply_delivery_deadline();
 
     Node node_;
     Transport& transport_;
@@ -88,6 +101,10 @@ private:
     std::uint64_t timeout_ms_ = 0;
     std::uint32_t retries_ = 0;
     std::optional<std::uint64_t> deadline_ms_;
+    std::set<PublicKey> acked_;
+    bool delivery_complete_ = false;
+    bool delivery_exhausted_ = false;
+    std::uint32_t delivery_retries_ = 0;
 };
 
 } // namespace ztm

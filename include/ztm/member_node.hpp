@@ -41,8 +41,8 @@ public:
 private:
     void handle(const Envelope& envelope);
     void handle_join_req(const Envelope& envelope, const JoinReq& request);
-    void handle_cert(const CertMsg& message);
-    void handle_revocation(const RevocationMsg& message);
+    void handle_cert(const PublicKey& from, const CertMsg& message);
+    void handle_revocation(const PublicKey& from, const RevocationMsg& message);
     void handle_revoke_req(const Envelope& envelope, const RevokeReq& request);
     void handle_sync_req(const Envelope& envelope, const SyncReq& request);
     void send_sync_reply(const PublicKey& to);

@@ -133,9 +133,24 @@ std::uint32_t Joiner::retries() const noexcept
     return retries_;
 }
 
+std::size_t Joiner::acked_count() const noexcept
+{
+    return acked_.size();
+}
+
+bool Joiner::delivery_complete() const noexcept
+{
+    return state_ == JoinState::joined && delivery_complete_;
+}
+
+bool Joiner::delivery_exhausted() const noexcept
+{
+    return delivery_exhausted_;
+}
+
 void Joiner::handle(const Envelope& envelope)
 {
-    if (state_ != JoinState::joining) {
+    if (state_ != JoinState::joining && state_ != JoinState::joined) {
         return;
     }
 
@@ -144,10 +159,40 @@ void Joiner::handle(const Envelope& envelope)
         return;
     }
 
-    if (const auto* share = std::get_if<Share>(&decoded.message)) {
-        handle_share(*share);
+    if (state_ == JoinState::joining) {
+        if (const auto* share = std::get_if<Share>(&decoded.message)) {
+            handle_share(*share);
+        }
+        // JOIN_REQ and CERT are addressed to members; a joiner ignores them.
+        return;
     }
-    // JOIN_REQ and CERT are addressed to members; a joiner ignores them.
+
+    if (const auto* ack = std::get_if<Ack>(&decoded.message)) {
+        handle_ack(envelope.from, *ack);
+    }
+}
+
+void Joiner::handle_ack(const PublicKey& from, const Ack& ack)
+{
+    if (delivery_complete_) {
+        return;
+    }
+    if (ack.kind != AckKind::cert) {
+        return;
+    }
+    if (members_.find(from) == members_.end()) {
+        return;
+    }
+    if (ack.subject != node_.identity() || ack.epoch != epoch_) {
+        return;
+    }
+
+    acked_.insert(from);
+    if (acked_.size() >= members_.size()) {
+        delivery_complete_ = true;
+        delivery_exhausted_ = false;
+        deadline_ms_ = std::nullopt;
+    }
 }
 
 void Joiner::handle_share(const Share& share)
@@ -186,8 +231,35 @@ void Joiner::send_join_requests(bool skip_answered)
     }
 }
 
+void Joiner::send_certificate(bool skip_acked)
+{
+    if (!certificate_.has_value()) {
+        return;
+    }
+    const auto bytes = encode_message(CertMsg{*certificate_});
+    for (const auto& member : members_) {
+        if (skip_acked && acked_.find(member) != acked_.end()) {
+            continue;
+        }
+        transport_.send(member, bytes);
+    }
+}
+
+void Joiner::begin_delivery()
+{
+    timeout_ms_ = policy_.initial_timeout_ms;
+    delivery_retries_ = 0;
+    delivery_complete_ = false;
+    delivery_exhausted_ = false;
+    deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
+}
+
 void Joiner::apply_deadline()
 {
+    if (state_ == JoinState::joined) {
+        apply_delivery_deadline();
+        return;
+    }
     if (state_ != JoinState::joining || !deadline_ms_.has_value()) {
         return;
     }
@@ -216,6 +288,38 @@ void Joiner::apply_deadline()
     deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
 }
 
+void Joiner::apply_delivery_deadline()
+{
+    if (delivery_complete_ || !deadline_ms_.has_value()) {
+        return;
+    }
+    if (clock_.now_ms() < *deadline_ms_) {
+        return;
+    }
+    if (acked_.size() >= members_.size()) {
+        delivery_complete_ = true;
+        deadline_ms_ = std::nullopt;
+        return;
+    }
+    if (delivery_retries_ >= policy_.max_retries) {
+        delivery_complete_ = true;
+        delivery_exhausted_ = true;
+        deadline_ms_ = std::nullopt;
+        return;
+    }
+
+    send_certificate(true);
+    ++delivery_retries_;
+
+    const std::uint64_t base = saturating_mul(timeout_ms_, policy_.backoff_factor);
+    const std::uint64_t capped = std::min(base, policy_.max_timeout_ms);
+    const std::uint64_t max_jitter = saturating_mul(capped, policy_.jitter_permille) / 1000;
+    timeout_ms_ = std::min(
+        saturating_add(capped, jitter_.next_inclusive(max_jitter)),
+        policy_.max_timeout_ms);
+    deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
+}
+
 void Joiner::try_finalize()
 {
     std::vector<SignerSig> shares;
@@ -229,14 +333,10 @@ void Joiner::try_finalize()
         return;
     }
 
-    const auto bytes = encode_message(CertMsg{certificate});
-    for (const auto& member : members_) {
-        transport_.send(member, bytes);
-    }
-
     certificate_ = std::move(certificate);
+    send_certificate(false);
     state_ = JoinState::joined;
-    deadline_ms_ = std::nullopt;
+    begin_delivery();
 }
 
 } // namespace ztm

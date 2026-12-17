@@ -17,6 +17,7 @@ constexpr std::size_t kSharePayloadSize = kKeySize + 8 + kKeySize + kSigSize;
 constexpr std::size_t kRevokeReqPayloadSize = kKeySize;
 constexpr std::size_t kRevokeSharePayloadSize = kKeySize + kKeySize + kSigSize;
 constexpr std::size_t kSyncReqPayloadSize = crypto_generichash_BYTES;
+constexpr std::size_t kAckPayloadSize = 1 + kKeySize + 8;
 
 // Minimum CANONICAL certificate payload: version + subject + epoch + sig count.
 constexpr std::size_t kMinCertSize = 1 + kKeySize + 8 + 2;
@@ -120,6 +121,17 @@ std::vector<std::uint8_t> encode_sync_req(const SyncReq& request)
     bytes.reserve(1 + kSyncReqPayloadSize);
     bytes.push_back(type_byte(MessageType::sync_req));
     bytes.insert(bytes.end(), request.digest.begin(), request.digest.end());
+    return bytes;
+}
+
+std::vector<std::uint8_t> encode_ack(const Ack& ack)
+{
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1 + kAckPayloadSize);
+    bytes.push_back(type_byte(MessageType::ack));
+    bytes.push_back(static_cast<std::uint8_t>(ack.kind));
+    bytes.insert(bytes.end(), ack.subject.begin(), ack.subject.end());
+    append_u64_be(bytes, ack.epoch);
     return bytes;
 }
 
@@ -254,6 +266,36 @@ MessageDecodeResult decode_sync_req(const std::vector<std::uint8_t>& bytes)
     return {Message{request}, MessageError::none};
 }
 
+MessageDecodeResult decode_ack(const std::vector<std::uint8_t>& bytes)
+{
+    constexpr std::size_t kTotalSize = 1 + kAckPayloadSize;
+    if (bytes.size() < kTotalSize) {
+        return {Message{}, MessageError::truncated};
+    }
+    if (bytes.size() > kTotalSize) {
+        return {Message{}, MessageError::trailing_bytes};
+    }
+
+    Ack ack;
+    switch (bytes[1]) {
+    case static_cast<std::uint8_t>(AckKind::cert):
+        ack.kind = AckKind::cert;
+        break;
+    case static_cast<std::uint8_t>(AckKind::revocation):
+        ack.kind = AckKind::revocation;
+        break;
+    default:
+        return {Message{}, MessageError::unknown_ack_kind};
+    }
+
+    std::copy_n(bytes.begin() + 2, kKeySize, ack.subject.begin());
+    ack.epoch = read_u64_be(bytes, 2 + kKeySize);
+    if (ack.kind == AckKind::revocation && ack.epoch != 0) {
+        return {Message{}, MessageError::invalid_ack_epoch};
+    }
+    return {Message{ack}, MessageError::none};
+}
+
 } // namespace
 
 std::vector<std::uint8_t> encode_message(const Message& message)
@@ -273,8 +315,10 @@ std::vector<std::uint8_t> encode_message(const Message& message)
                 return encode_revoke_share(value);
             } else if constexpr (std::is_same_v<T, RevocationMsg>) {
                 return encode_revocation_msg(value);
-            } else {
+            } else if constexpr (std::is_same_v<T, SyncReq>) {
                 return encode_sync_req(value);
+            } else {
+                return encode_ack(value);
             }
         },
         message);
@@ -301,6 +345,8 @@ MessageDecodeResult decode_message(const std::vector<std::uint8_t>& bytes)
         return decode_revocation_msg(bytes);
     case MessageType::sync_req:
         return decode_sync_req(bytes);
+    case MessageType::ack:
+        return decode_ack(bytes);
     }
 
     return {Message{}, MessageError::unknown_type};

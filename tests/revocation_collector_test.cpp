@@ -15,6 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -426,6 +427,14 @@ TEST_CASE("a revoked subject's JOIN_REQ receives no SHARE", "[revocation][join]"
     revoked_transport.send(member_key, ztm::encode_message(ztm::RevocationMsg{revocation}));
     REQUIRE(member.step() == 1);
     REQUIRE(member.view().is_revoked(revoked));
+
+    // The member acknowledges the verified revocation before it is known as
+    // revoked; after that, a JOIN_REQ from the revoked subject gets no reply.
+    const auto ack = revoked_transport.try_receive();
+    REQUIRE(ack.has_value());
+    const auto decoded_ack = ztm::decode_message(ack->bytes);
+    REQUIRE(decoded_ack);
+    REQUIRE(std::holds_alternative<ztm::Ack>(decoded_ack.message));
 
     revoked_transport.send(member_key, ztm::encode_message(ztm::JoinReq{revoked, 0}));
     REQUIRE(member.step() == 1);

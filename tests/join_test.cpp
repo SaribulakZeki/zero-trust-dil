@@ -556,20 +556,23 @@ TEST_CASE("retry deadlines are deterministic per seed", "[retry]")
     REQUIRE(first.size() == 4);
 }
 
-TEST_CASE("a joiner stops sending after it joins", "[retry]")
+TEST_CASE("a joiner stops sending after delivery is complete", "[retry]")
 {
     TestNet net(3, 2, 3, true, 0, 0, ztm::RetryPolicy{1000, 10000, 2, 3, 0}, 1);
 
     net.joiner->start();
     REQUIRE(pump(net.members, net.joiner.get()));
     REQUIRE(net.joiner->state() == ztm::JoinState::joined);
+    REQUIRE(net.joiner->delivery_complete());
+    REQUIRE_FALSE(net.joiner->delivery_exhausted());
+    REQUIRE(net.joiner->acked_count() == 3);
 
-    const auto sends_at_join = net.joiner_sender->sends().size();
+    const auto sends_at_complete = net.joiner_sender->sends().size();
     REQUIRE_FALSE(net.joiner->next_deadline_ms().has_value());
 
     net.clock.advance(100'000);
     REQUIRE(net.joiner->step() == 0);
-    REQUIRE(net.joiner_sender->sends().size() == sends_at_join);
+    REQUIRE(net.joiner_sender->sends().size() == sends_at_complete);
 }
 
 TEST_CASE("a JOIN_REQ whose source is not the subject gets no SHARE", "[join][security]")

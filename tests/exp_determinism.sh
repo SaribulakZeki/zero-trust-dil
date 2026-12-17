@@ -45,7 +45,7 @@ run_exp3() {
         --out "${out}" \
         --sync-interval-ms 50 \
         --partition-ms 1000 \
-        --phase-horizon-ms 10000 \
+        --phase-horizon-ms 20000 \
         --horizon-ms 10000 >/dev/null
 }
 

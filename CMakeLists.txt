@@ -163,6 +163,14 @@ target_link_libraries(partition_test PRIVATE
 
 catch_discover_tests(partition_test)
 
+add_executable(ack_test tests/ack_test.cpp)
+target_link_libraries(ack_test PRIVATE
+    ztm_core
+    Catch2::Catch2WithMain
+)
+
+catch_discover_tests(ack_test)
+
 add_executable(retry_test tests/retry_test.cpp)
 target_link_libraries(retry_test PRIVATE
     ztm_core

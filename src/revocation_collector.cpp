@@ -136,9 +136,24 @@ std::uint32_t RevocationCollector::retries() const noexcept
     return retries_;
 }
 
+std::size_t RevocationCollector::acked_count() const noexcept
+{
+    return acked_.size();
+}
+
+bool RevocationCollector::delivery_complete() const noexcept
+{
+    return state_ == RevocationState::done && delivery_complete_;
+}
+
+bool RevocationCollector::delivery_exhausted() const noexcept
+{
+    return delivery_exhausted_;
+}
+
 void RevocationCollector::handle(const Envelope& envelope)
 {
-    if (state_ != RevocationState::collecting) {
+    if (state_ != RevocationState::collecting && state_ != RevocationState::done) {
         return;
     }
 
@@ -147,10 +162,40 @@ void RevocationCollector::handle(const Envelope& envelope)
         return;
     }
 
-    if (const auto* share = std::get_if<RevokeShare>(&decoded.message)) {
-        handle_share(*share);
+    if (state_ == RevocationState::collecting) {
+        if (const auto* share = std::get_if<RevokeShare>(&decoded.message)) {
+            handle_share(*share);
+        }
+        // REVOKE_REQ, JOIN_REQ, SHARE, CERT, and REVOCATION are handled elsewhere.
+        return;
     }
-    // REVOKE_REQ, JOIN_REQ, SHARE, CERT, and REVOCATION are handled elsewhere.
+
+    if (const auto* ack = std::get_if<Ack>(&decoded.message)) {
+        handle_ack(envelope.from, *ack);
+    }
+}
+
+void RevocationCollector::handle_ack(const PublicKey& from, const Ack& ack)
+{
+    if (delivery_complete_) {
+        return;
+    }
+    if (ack.kind != AckKind::revocation) {
+        return;
+    }
+    if (members_.find(from) == members_.end()) {
+        return;
+    }
+    if (ack.subject != subject_ || ack.epoch != 0) {
+        return;
+    }
+
+    acked_.insert(from);
+    if (acked_.size() >= members_.size()) {
+        delivery_complete_ = true;
+        delivery_exhausted_ = false;
+        deadline_ms_ = std::nullopt;
+    }
 }
 
 void RevocationCollector::handle_share(const RevokeShare& share)
@@ -191,8 +236,35 @@ void RevocationCollector::send_revoke_requests(bool skip_answered)
     }
 }
 
+void RevocationCollector::send_revocation(bool skip_acked)
+{
+    if (!revocation_.has_value()) {
+        return;
+    }
+    const auto bytes = encode_message(RevocationMsg{*revocation_});
+    for (const auto& member : members_) {
+        if (skip_acked && acked_.find(member) != acked_.end()) {
+            continue;
+        }
+        transport_.send(member, bytes);
+    }
+}
+
+void RevocationCollector::begin_delivery()
+{
+    timeout_ms_ = policy_.initial_timeout_ms;
+    delivery_retries_ = 0;
+    delivery_complete_ = false;
+    delivery_exhausted_ = false;
+    deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
+}
+
 void RevocationCollector::apply_deadline()
 {
+    if (state_ == RevocationState::done) {
+        apply_delivery_deadline();
+        return;
+    }
     if (state_ != RevocationState::collecting || !deadline_ms_.has_value()) {
         return;
     }
@@ -221,6 +293,38 @@ void RevocationCollector::apply_deadline()
     deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
 }
 
+void RevocationCollector::apply_delivery_deadline()
+{
+    if (delivery_complete_ || !deadline_ms_.has_value()) {
+        return;
+    }
+    if (clock_.now_ms() < *deadline_ms_) {
+        return;
+    }
+    if (acked_.size() >= members_.size()) {
+        delivery_complete_ = true;
+        deadline_ms_ = std::nullopt;
+        return;
+    }
+    if (delivery_retries_ >= policy_.max_retries) {
+        delivery_complete_ = true;
+        delivery_exhausted_ = true;
+        deadline_ms_ = std::nullopt;
+        return;
+    }
+
+    send_revocation(true);
+    ++delivery_retries_;
+
+    const std::uint64_t base = saturating_mul(timeout_ms_, policy_.backoff_factor);
+    const std::uint64_t capped = std::min(base, policy_.max_timeout_ms);
+    const std::uint64_t max_jitter = saturating_mul(capped, policy_.jitter_permille) / 1000;
+    timeout_ms_ = std::min(
+        saturating_add(capped, jitter_.next_inclusive(max_jitter)),
+        policy_.max_timeout_ms);
+    deadline_ms_ = saturating_add(clock_.now_ms(), timeout_ms_);
+}
+
 void RevocationCollector::try_finalize()
 {
     std::vector<SignerSig> shares;
@@ -234,14 +338,10 @@ void RevocationCollector::try_finalize()
         return;
     }
 
-    const auto bytes = encode_message(RevocationMsg{revocation});
-    for (const auto& member : members_) {
-        transport_.send(member, bytes);
-    }
-
     revocation_ = std::move(revocation);
+    send_revocation(false);
     state_ = RevocationState::done;
-    deadline_ms_ = std::nullopt;
+    begin_delivery();
 }
 
 } // namespace ztm

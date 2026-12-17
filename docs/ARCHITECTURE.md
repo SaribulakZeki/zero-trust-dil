@@ -36,10 +36,10 @@
 | `Revocation` | Revocation record model, canonical encoding, strict decoding, and assembly. |
 | `Verifier` | Offline threshold verification of certificates and revocations against the genesis member set; returns typed accept/reject results and the valid shares. |
 | `MembershipView` | Deterministic install-only view: verifies and merges certificates/revocations, computes revoked/member state, and exposes sorted state plus a BLAKE2b digest. |
-| `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries. |
-| `RevocationProtocol` | `REVOKE_REQ → REVOKE_SHARE → REVOCATION` exchange and broadcast. |
-| `RevocationCollector` | Initiator state machine for revocation: sends requests, retries on the injected clock, validates shares by signer and signature, assembles at `t`, verifies, and broadcasts once. |
-| `MemberNode` | Genesis member loop: answers `JOIN_REQ`/`REVOKE_REQ`/`SYNC_REQ`, installs verified `CERT`/`REVOCATION` records into its `MembershipView`, drops traffic from revoked senders, and signs revocation shares only for its provisioned distrust set. |
+| `JoinProtocol` | `JOIN_REQ → SHARE → CERT` exchange with timeouts and retries; the final `CERT` is ACKed and retransmitted to unacknowledged members with its own bounded retry budget. |
+| `RevocationProtocol` | `REVOKE_REQ → REVOKE_SHARE → REVOCATION` exchange, ACKed broadcast, and bounded retransmission to unacknowledged members. |
+| `RevocationCollector` | Initiator state machine for revocation: sends requests, retries on the injected clock, validates shares by signer and signature, assembles at `t`, verifies, and runs the ACKed `REVOCATION` delivery phase. |
+| `MemberNode` | Genesis member loop: answers `JOIN_REQ`/`REVOKE_REQ`/`SYNC_REQ`, installs verified `CERT`/`REVOCATION` records into its `MembershipView`, ACKs installed or unchanged records to the sender, drops traffic from revoked senders, and signs revocation shares only for its provisioned distrust set. |
 | `SyncProtocol` | Explicit pull-based anti-entropy: `request_sync()` sends a view digest; a member with a different digest replies with bounded stored records plus its own digest. |
 | `Transport` | Abstract message transport: start/stop, send, receive with timeout, peer events. |
 | `ZmqTransport` | ZeroMQ implementation: one bound ROUTER plus one DEALER per configured peer; brokerless. |
@@ -48,7 +48,7 @@
 | `ztm_node` | Process entry point: member loop until `SIGINT`/`SIGTERM`, or joiner loop that exits `0`/`1`. |
 | `SystemClock` | App-only monotonic clock; protocol code still uses the injected `Clock`. |
 | `FaultyTransport` | Decorator that injects loss, delay, jitter, and partitions deterministically. |
-| Experiment harness | `ztm_experiment`: runs Experiments 1 and 2 in-process over `InMemoryHub` + `FaultyTransport` + `ManualClock`, derives node keys from the experiment seed, and writes per-trial/summary/matrix CSV plus a key=value config. |
+| Experiment harness | `ztm_experiment`: runs Experiments 1–3 in-process over `InMemoryHub` + `FaultyTransport` + `ManualClock`, derives node keys from the experiment seed, and writes per-trial/summary/matrix CSV plus a key=value config. |
 
 ## 4. Cryptographic building blocks
 
@@ -138,6 +138,8 @@ sequenceDiagram
     X->>X: assemble cert, deduplicate, require t distinct valid shares
     X->>N: CERT broadcast
     N->>N: verify offline, check revocation, install
+    N-->>X: ACK(CERT, subject, epoch)
+    X->>N: retransmit CERT only to members without ACK, within RetryPolicy budget
 ```
 
 | Message | Direction | Content | Notes |
@@ -145,9 +147,10 @@ sequenceDiagram
 | `JOIN_REQ` | X → reachable members | Subject key, epoch, credential reference, self-signature | Members apply local policy before signing. |
 | `SHARE` | Member → X | Signer key + signature over the certificate payload | Idempotent; a duplicate share is harmless. |
 | `CERT` | X → all reachable nodes | Assembled certificate | Nodes verify independently and update their view. |
+| `ACK` | Member → sender | Kind (`CERT`/`REVOCATION`), subject, epoch | Sent after the record verified (installed or unchanged). |
 | `CERT_FWD` | Node → peers | Optional gossip of a verified certificate | Anti-entropy for eventual consistency. |
 
-**Timeouts and retries.** Each request has a deadline, a bounded retry count, and jittered backoff. Shares are idempotent. If fewer than `t` valid distinct shares arrive before the deadline, admission fails or is deferred; a partial certificate is never treated as valid.
+**Timeouts and retries.** Each request has a deadline, a bounded retry count, and jittered backoff. Shares are idempotent. If fewer than `t` valid distinct shares arrive before the deadline, admission fails or is deferred; a partial certificate is never treated as valid. Admission success (`joined`) still happens at `t` shares; after that the joiner runs a separate delivery phase with its own retry counter using the same `RetryPolicy` backoff, cap, and seeded jitter. `delivery_complete()` becomes true when every member has ACKed or the delivery budget is exhausted, and `delivery_exhausted()` distinguishes the two; no sends occur after completion. Exhausted delivery does not undo the join; pull-based sync can repair missing views later.
 
 **Rejection rules.** Members refuse to sign if the credential is invalid, the request is malformed, the epoch is unacceptable, the subject is revoked, or local policy denies it. Signing is logged for audit.
 
@@ -159,16 +162,19 @@ sequenceDiagram
 2. A `RevocationCollector` sends `REVOKE_REQ(subject)` to every genesis member and retries on its injected clock with saturated backoff and seeded jitter, only to members from which it has no valid share.
 3. A `MemberNode` answers a `REVOKE_REQ` with a `REVOKE_SHARE` only when the subject is in its distrust set. The reply goes to `envelope.from`; the request carries no evidence or reason field.
 4. The collector accepts a share only when the subject matches, the signer is a known member, and the signature verifies over `"ZTM-REVOKE-v1" || subject[32]`; shares are stored by signer, so forged or duplicate entries cannot inflate the count. The subject's own share is ignored because `Verifier::verify_revocation` never counts it.
-5. At `>= t` distinct valid shares the collector assembles the record, verifies it with `Verifier::verify_revocation`, and broadcasts `REVOCATION` once to every member. There is no retransmission after `done` or `failed`.
-6. Recipients verify independently, install it in their `MembershipView`, recompute membership, and drop subsequent messages whose `envelope.from` is revoked.
+5. At `>= t` distinct valid shares the collector assembles the record, verifies it with `Verifier::verify_revocation`, and broadcasts `REVOCATION` to every member. After `done`, it runs a delivery phase with its own bounded retry counter and the same `RetryPolicy` backoff, cap, and seeded jitter, retransmitting only to members that have not ACKed. `delivery_complete()` means all members ACKed or the budget was exhausted (`delivery_exhausted()`); no sends occur after completion. Exhausted delivery does not undo the revocation; sync repairs missing views later.
+6. Recipients verify independently, install it in their `MembershipView`, ACK installed or unchanged records to the sender, recompute membership, and drop subsequent messages whose `envelope.from` is revoked.
 
 | Message | Layout |
 |---|---|
 | `REVOKE_REQ` (type 4) | `4 || subject[32]` (33 bytes) |
 | `REVOKE_SHARE` (type 5) | `5 || subject[32] || signer[32] || signature[64]` (129 bytes) |
 | `REVOCATION` (type 6) | `6 || encode(Revocation)` |
+| `ACK` (type 8) | `8 || kind u8 (1 = CERT, 2 = REVOCATION) || subject[32] || epoch u64 BE` (42 bytes; epoch 0 for REVOCATION) |
 
-All three decoders are strict: empty input, unknown type, truncation, trailing bytes, wrong revocation version, and `sig_count > MAX_SIGS` return typed errors; signature-count bounds are checked before the signature array is allocated. `REVOCATION` reuses the dedicated revocation decoder.
+The decoders are strict: empty input, unknown type, truncation, trailing bytes, wrong revocation version, `sig_count > MAX_SIGS`, unknown ACK kind, and a nonzero epoch on a revocation ACK return typed errors; signature-count bounds are checked before the signature array is allocated. `REVOCATION` reuses the dedicated revocation decoder.
+
+`ACK` is unauthenticated like all `envelope.from` data. A sender accepts it only from a known member and only for the matching `(kind, subject, epoch)`; an invalid ACK is ignored, an installed or duplicate record is ACKed again, and a rejected record produces no ACK. A spoofed ACK can stop retransmission to one member at most, and sync still repairs the view. An ACK is 42 bytes, smaller than any CERT or REVOCATION, so it cannot amplify traffic.
 
 Revocation requires the same threshold as admission. A minority smaller than `t` cannot revoke an honest node, and a revoked key cannot be resurrected by replaying an older certificate.
 
@@ -201,6 +207,8 @@ Merge is an idempotent set union with **revocation precedence**. It does not use
 The decoder is strict: empty input, truncation, trailing bytes, and unknown types return typed errors.
 
 **Sync limits.** Only the first `SYNC_REQ` from each sender in one `step()` batch is considered; duplicates are ignored. A reply carries at most 64 items (revocations first, then certificates), so state larger than the cap is not transferred in one exchange. A sender not in the genesis member set, or a revoked sender, gets no reply. `envelope.from` is unauthenticated, so a spoofed member identity can cause one bounded reply toward that member (reflection); closing that gap requires an authenticated transport. Real-process revocation tooling (a revoker role and periodic sync in the CLI) is out of scope for this milestone.
+
+**Experiment 3 schedule.** Six genesis members (`n=6`, `t=3`) are split into a 3-member side A (members 0–2) and side B (members 3–5), with every endpoint of a side (members, joiner, revocation collector) listed in that side's partition group. Phase 1 runs `both_admit` (A admits Y, B admits Z) or `admit_vs_revoke` (A admits X while B distrusts and revokes X) until every action has finished and its final delivery is complete (all ACKed or the delivery budget exhausted); exhausted delivery is not a setup failure. Phase 2 heals the partition, calls `request_sync()` on every member every `sync_interval_ms`, and records convergence time when all member digests match and the scenario's expected membership holds at every member. The exposure window is out of scope. `--dump-stuck` prints each member's digest prefix and the scenario subjects' member/revoked state for any trial that ends at the phase-2 horizon.
 
 **Conflict policy.** Two certificates for different keys are different subjects; both can be valid. The protocol does not enforce one identity per physical device. If a certificate loses signatures because a signer was revoked, the subject may fall below `t`; this is fail-secure and is listed as an open policy question.
 

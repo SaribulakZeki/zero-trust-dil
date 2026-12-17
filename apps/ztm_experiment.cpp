@@ -106,6 +106,7 @@ struct Options {
     std::uint64_t sync_interval_ms = 100;
     std::uint64_t partition_ms = 2000;
     std::uint64_t phase_horizon_ms = 20000;
+    bool dump_stuck = false;
     bool help = false;
 };
 
@@ -217,6 +218,7 @@ void print_usage(std::ostream& out, const char* program)
         << "       [--horizon-ms 30000] [--delay-ms 20] [--jitter-ms 10]\n"
         << "       [--timeout-ms 200] [--backoff 2] [--max-retries 6]\n"
         << "       [--max-timeout-ms 3000] [--jitter-permille 100] [--tick-ms 5]\n"
+        << "       [--dump-stuck]\n"
         << "\n"
         << "  exp1 sweeps loss_permille over 0, 100, 300, 500 and writes\n"
         << "  exp1_trials.csv, exp1_summary.csv, and exp1.config to <dir>.\n"
@@ -272,6 +274,10 @@ bool validate_options(const Options& options, std::string& error)
     }
     if (options.members < 1 || options.members > kMaxMembers) {
         error = "--members must be in 1..64";
+        return false;
+    }
+    if (options.dump_stuck && options.experiment != Experiment::exp3) {
+        error = "--dump-stuck is only valid for exp3";
         return false;
     }
     if (options.experiment == Experiment::exp1) {
@@ -491,6 +497,8 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error)
                 error = "invalid --horizon-ms";
                 return false;
             }
+        } else if (argument == "--dump-stuck") {
+            options.dump_stuck = true;
         } else {
             error = "unknown option " + argument;
             return false;
@@ -955,6 +963,46 @@ std::size_t dropped_messages(const FaultNetwork& net)
     return dropped;
 }
 
+std::string digest_prefix(
+    const std::array<std::uint8_t, crypto_generichash_BYTES>& digest)
+{
+    constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(8);
+    for (std::size_t i = 0; i < 4; ++i) {
+        out.push_back(kHex[digest[i] >> 4]);
+        out.push_back(kHex[digest[i] & 0x0f]);
+    }
+    return out;
+}
+
+void dump_stuck_trial(Exp3Scenario scenario,
+                      std::uint32_t loss_permille,
+                      std::uint64_t trial,
+                      const MemberNodes& members,
+                      const PublicKey& first_subject,
+                      const PublicKey& second_subject,
+                      const PublicKey& revoked_subject)
+{
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        const auto& view = members[i]->view();
+        std::cerr << "stuck scenario=" << exp3_scenario_name(scenario)
+                  << " loss_permille=" << loss_permille << " trial=" << trial
+                  << " member=" << i
+                  << " digest=" << digest_prefix(view.digest());
+        if (scenario == Exp3Scenario::both_admit) {
+            std::cerr << " Y:member=" << view.is_member(first_subject)
+                      << " Y:revoked=" << view.is_revoked(first_subject)
+                      << " Z:member=" << view.is_member(second_subject)
+                      << " Z:revoked=" << view.is_revoked(second_subject);
+        } else {
+            std::cerr << " X:member=" << view.is_member(revoked_subject)
+                      << " X:revoked=" << view.is_revoked(revoked_subject);
+        }
+        std::cerr << '\n';
+    }
+}
+
 Exp3TrialResult run_exp3_trial(const Options& options,
                                Exp3Scenario scenario,
                                std::uint32_t loss_permille,
@@ -1150,13 +1198,19 @@ Exp3TrialResult run_exp3_trial(const Options& options,
         }
     };
 
+    const auto joiner_finished = [](const Joiner& joiner) {
+        return joiner.state() != JoinState::joining &&
+               (joiner.state() != JoinState::joined || joiner.delivery_complete());
+    };
+    const auto collector_finished = [](const RevocationCollector& revoker) {
+        return revoker.state() != RevocationState::collecting &&
+               (revoker.state() != RevocationState::done || revoker.delivery_complete());
+    };
     const auto actions_done = [&] {
         if (scenario == Exp3Scenario::both_admit) {
-            return first_joiner->state() != JoinState::joining &&
-                   second_joiner->state() != JoinState::joining;
+            return joiner_finished(*first_joiner) && joiner_finished(*second_joiner);
         }
-        return revoked_joiner->state() != JoinState::joining &&
-               collector->state() != RevocationState::collecting;
+        return joiner_finished(*revoked_joiner) && collector_finished(*collector);
     };
 
     Exp3TrialResult result;
@@ -1244,6 +1298,15 @@ Exp3TrialResult run_exp3_trial(const Options& options,
         result.safety_ok = true;
     } else {
         result.outcome = Exp3Outcome::horizon;
+        if (options.dump_stuck) {
+            dump_stuck_trial(scenario,
+                             loss_permille,
+                             trial,
+                             members,
+                             first_joiner_key,
+                             second_joiner_key,
+                             revoked_joiner_key);
+        }
     }
     result.messages_sent = total_sends(all_endpoints);
     result.messages_dropped = dropped_messages(net);

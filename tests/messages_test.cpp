@@ -163,6 +163,41 @@ TEST_CASE("SYNC_REQ has the documented byte layout", "[messages]")
     }
 }
 
+TEST_CASE("ACK has the documented byte layout", "[messages]")
+{
+    ztm::Ack ack;
+    ack.kind = ztm::AckKind::cert;
+    ack.subject = patterned_key(0x10);
+    ack.epoch = 0x0102030405060708ULL;
+
+    const auto bytes = ztm::encode_message(ack);
+
+    REQUIRE(bytes.size() == 42);
+    REQUIRE(bytes[0] == 8);
+    REQUIRE(bytes[1] == 1);
+    for (std::size_t i = 0; i < ack.subject.size(); ++i) {
+        REQUIRE(bytes[2 + i] == ack.subject[i]);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        REQUIRE(bytes[34 + i] == static_cast<std::uint8_t>(i + 1));
+    }
+
+    ztm::Ack revocation_ack;
+    revocation_ack.kind = ztm::AckKind::revocation;
+    revocation_ack.subject = patterned_key(0x20);
+    revocation_ack.epoch = 0;
+    const auto revocation_bytes = ztm::encode_message(revocation_ack);
+    REQUIRE(revocation_bytes.size() == 42);
+    REQUIRE(revocation_bytes[0] == 8);
+    REQUIRE(revocation_bytes[1] == 2);
+    for (std::size_t i = 0; i < revocation_ack.subject.size(); ++i) {
+        REQUIRE(revocation_bytes[2 + i] == revocation_ack.subject[i]);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        REQUIRE(revocation_bytes[34 + i] == 0);
+    }
+}
+
 TEST_CASE("JOIN_REQ round trip", "[messages]")
 {
     ztm::JoinReq request;
@@ -262,6 +297,33 @@ TEST_CASE("SYNC_REQ round trip", "[messages]")
     REQUIRE(value.digest == request.digest);
 }
 
+TEST_CASE("ACK round trip", "[messages]")
+{
+    ztm::Ack ack;
+    ack.kind = ztm::AckKind::cert;
+    ack.subject = patterned_key(0x31);
+    ack.epoch = 0xaabbccddeeff0011ULL;
+
+    const auto decoded = ztm::decode_message(ztm::encode_message(ack));
+    REQUIRE(decoded);
+    const auto& value = std::get<ztm::Ack>(decoded.message);
+    REQUIRE(value.kind == ztm::AckKind::cert);
+    REQUIRE(value.subject == ack.subject);
+    REQUIRE(value.epoch == ack.epoch);
+
+    ztm::Ack revocation_ack;
+    revocation_ack.kind = ztm::AckKind::revocation;
+    revocation_ack.subject = patterned_key(0x41);
+    revocation_ack.epoch = 0;
+    const auto revocation_decoded =
+        ztm::decode_message(ztm::encode_message(revocation_ack));
+    REQUIRE(revocation_decoded);
+    const auto& revocation_value = std::get<ztm::Ack>(revocation_decoded.message);
+    REQUIRE(revocation_value.kind == ztm::AckKind::revocation);
+    REQUIRE(revocation_value.subject == revocation_ack.subject);
+    REQUIRE(revocation_value.epoch == 0);
+}
+
 TEST_CASE("decode rejects empty input", "[messages]")
 {
     const auto decoded = ztm::decode_message({});
@@ -272,7 +334,7 @@ TEST_CASE("decode rejects empty input", "[messages]")
 
 TEST_CASE("decode rejects an unknown type", "[messages]")
 {
-    for (const std::uint8_t type : {0, 8, 255}) {
+    for (const std::uint8_t type : {0, 9, 255}) {
         const auto decoded = ztm::decode_message({type});
         REQUIRE_FALSE(decoded);
         REQUIRE(decoded.error == ztm::MessageError::unknown_type);
@@ -475,6 +537,50 @@ TEST_CASE("decode rejects trailing bytes on a SYNC_REQ", "[messages]")
     const auto decoded = ztm::decode_message(bytes);
     REQUIRE_FALSE(decoded);
     REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects an unknown ACK kind", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::Ack{});
+    for (const std::uint8_t kind : {0, 3, 255}) {
+        bytes[1] = kind;
+        const auto decoded = ztm::decode_message(bytes);
+        REQUIRE_FALSE(decoded);
+        REQUIRE(decoded.error == ztm::MessageError::unknown_ack_kind);
+    }
+}
+
+TEST_CASE("decode rejects a truncated ACK", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::Ack{});
+    bytes.pop_back();
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::truncated);
+}
+
+TEST_CASE("decode rejects trailing bytes on an ACK", "[messages]")
+{
+    auto bytes = ztm::encode_message(ztm::Ack{});
+    bytes.push_back(0x00);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::trailing_bytes);
+}
+
+TEST_CASE("decode rejects a revocation ACK with a nonzero epoch", "[messages]")
+{
+    ztm::Ack ack;
+    ack.kind = ztm::AckKind::revocation;
+    ack.subject = patterned_key(0x00);
+    ack.epoch = 1;
+    auto bytes = ztm::encode_message(ack);
+
+    const auto decoded = ztm::decode_message(bytes);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error == ztm::MessageError::invalid_ack_epoch);
 }
 
 TEST_CASE("decode refuses an oversized revocation signature count", "[messages]")
