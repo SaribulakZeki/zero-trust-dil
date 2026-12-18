@@ -42,6 +42,7 @@ The trade-off: larger `t` is safer but admission fails when fewer than `t` membe
 |---|---|
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Assets, adversary, explicit out-of-scope, security invariants |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data formats, join/revocation/merge protocols, fault injection |
+| [docs/RESULTS.md](docs/RESULTS.md) | Final experiment setup, tables, results, limitations, and interview notes |
 | [PLAN.md](PLAN.md) | Milestones, checklists, decision log, open questions |
 | [AGENTS.md](AGENTS.md) | Rules for coding agents working in this repository |
 
@@ -111,7 +112,7 @@ The prototype is judged by reproducible numbers, not by the design alone.
 Experiment 1 runs the join protocol in-process over `InMemoryTransport` with deterministic loss and delay:
 
 ```sh
-./build/bin/ztm_experiment exp1 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m4-exp1
+./build/bin/ztm_experiment exp1 --trials 1000 --seed 1 --commit a2c1762 --out docs/results/a2c1762/exp1
 ```
 
 It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one row per trial), `exp1_summary.csv` (joined/failed/horizon counts plus integer median, p95, and mean admission time), and `exp1.config` (every parameter, the seed, and the commit string). Every run is driven by a seeded RNG; the same seed and commit reproduce byte-identical files, which `tests/exp_determinism.sh` checks in CTest.
@@ -119,7 +120,7 @@ It sweeps loss over 0, 10, 30, and 50 percent and writes `exp1_trials.csv` (one 
 Experiment 2 sweeps the threshold `t` and the number of compromised members `f`:
 
 ```sh
-./build/bin/ztm_experiment exp2 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m4-exp2
+./build/bin/ztm_experiment exp2 --trials 100 --seed 1 --commit a2c1762 --out docs/results/a2c1762/exp2
 ```
 
 It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.config`. Compromised members are ordinary `MemberNode`s whose allowlist holds only the attacker subject; honest members allow only the legitimate subject. At 0% loss, CTest enforces the analytic boundary: the attacker joins exactly when `f >= t`, and the legitimate node joins exactly when `n - f >= t`.
@@ -127,10 +128,27 @@ It writes `exp2_matrix.csv` (`t,f,trials,attack_joined,legit_joined`) and `exp2.
 Experiment 3 partitions six members into two groups of three, lets each side act independently, heals the partition, and drives explicit sync rounds until the views converge:
 
 ```sh
-./build/bin/ztm_experiment exp3 --trials 20 --seed 42 --commit "$(git rev-parse HEAD)" --out results/m5-exp3
+./build/bin/ztm_experiment exp3 --trials 500 --seed 1 --commit a2c1762 --out docs/results/a2c1762/exp3
 ```
 
 It sweeps `both_admit` (side A admits Y, side B admits Z) and `admit_vs_revoke` (side A admits X while side B distrusts and revokes X) over 0%, 10%, and 30% loss. `exp3_trials.csv` records the outcome (`converged`, `setup_failed`, or `horizon`), virtual convergence time after `heal()`, whether the views diverged at heal, final-state safety, and message counts; `exp3_summary.csv` aggregates per scenario and loss; `exp3.config` records every parameter. Phase 1 ends only when every action has finished and its final `CERT`/`REVOCATION` delivery is complete (all members ACKed or the delivery retry budget exhausted); exhausted delivery is not `setup_failed`. Convergence means all six member digests are equal and the scenario's expected membership holds at every member. Pass `--dump-stuck` to print member digests and scenario subject state for any `horizon` trial. The exposure window (how long a revoked node is still trusted by some members) is out of scope and is not measured.
+
+The checked-in final results are in [docs/RESULTS.md](docs/RESULTS.md) and [`docs/results/a2c1762/`](docs/results/a2c1762/). Re-run the final experiment set from a clean tree with:
+
+```sh
+scripts/run_all.sh
+scripts/make_tables.sh docs/results/a2c1762
+```
+
+## Results
+
+The full write-up, tables, limitations, and interview notes are in [docs/RESULTS.md](docs/RESULTS.md). The checked-in artifacts are under [`docs/results/a2c1762/`](docs/results/a2c1762/), with the pre-ACK Experiment 3 reference under [`docs/results/before-ack-0443b6f/`](docs/results/before-ack-0443b6f/).
+
+Headline findings from commit `a2c1762`, seed `1`:
+
+- **Experiment 1:** median admission time rises from `55` ms at `loss_permille` `0` to `670` ms at `loss_permille` `500`; at `loss_permille` `500`, `983` of `1000` trials joined and `17` failed.
+- **Experiment 2:** at `n=5` and `loss_permille=0`, the attacker joins iff `f >= t` and the legitimate node joins iff `n - f >= t`; the grid matches `f < t <= n - f` (`n > 2f`) with no partial marks.
+- **Experiment 3:** horizon trials fall to `0` in every row after the ACK fix, `safety_ok_count` equals `converged` in every row (`455` and `457` converged at `loss_permille` `300`), and the `loss_permille` `300` median drops from `115` ms and `110` ms before the fix to `80` ms after it.
 
 ## Project structure
 
@@ -142,12 +160,15 @@ It sweeps `both_admit` (side A admits Y, side B admits Z) and `admit_vs_revoke` 
 ├── AGENTS.md
 ├── docs/
 │   ├── THREAT_MODEL.md
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   ├── RESULTS.md
+│   └── results/        # checked-in final artifacts and generated tables
 ├── include/ztm/        # public headers
 ├── src/                # library implementation
 ├── apps/               # ztm_provision, ztm_node, ztm_experiment, app-only SystemClock
-├── tests/              # Catch2 tests, e2e.sh, exp_determinism.sh, exp2_matrix.sh
-└── results/            # generated experiment artifacts (git-ignored)
+├── scripts/            # run_all.sh, make_tables.sh
+├── tests/              # Catch2 tests, e2e.sh, exp_determinism.sh, exp2_matrix.sh, report_scripts.sh
+└── results/            # generated experiment artifacts (git-ignored scratch space)
 ```
 
 ## Testing
@@ -158,6 +179,10 @@ It sweeps `both_admit` (side A admits Y, side B admits Z) and `admit_vs_revoke` 
 - Boundary test: `tests/exp2_matrix.sh` runs Experiment 2 at 0% loss and checks every `(t, f)` cell against the analytic attacker and legitimate join conditions.
 - Unit tests are deterministic; sleeping and real sockets appear only in integration tests.
 
-## Scope and limitations
+## Limitations
+
+The complete list is in [docs/RESULTS.md §5 Limitations](docs/RESULTS.md#5-limitations): unauthenticated transport identities, the allowlist as a temporary enrollment stand-in, external compromise detection, admitted nodes not signing, revocation propagation during partitions, independent per-message loss, one Experiment 3 topology, simulated time, and Linux build verification still pending. Out-of-scope threats and residual risks are listed in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+
+## Scope
 
 This is a research prototype, not production cryptography or a deployment-ready protocol. Out of scope: physical key extraction, side channels, denial of service by jamming, and compromise of genesis keys. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the full list and residual risks.
