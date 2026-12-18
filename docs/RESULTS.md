@@ -4,20 +4,22 @@
 
 All three experiments run in-process: `InMemoryHub` connects the endpoints, `FaultyTransport` injects deterministic loss, delay, jitter, and partitions, `ManualClock` supplies virtual time, and node keys are derived deterministically from the experiment seed. No wall-clock calls or real sockets are used in `src/` or `include/`.
 
-The recorded results are from commit `a2c1762`, seed `1`, with trials `exp1=1000`, `exp2=100`, and `exp3=500`:
+The recorded results are from commit `aead6ab`, seed `1`, with trials `exp1=1000`, `exp2=100`, and `exp3=500`:
 
 - Experiment 1: `members=5`, `threshold=3`, `loss_values=0,100,300,500`, `delay_ms=20`, `jitter_ms=10`, `timeout_ms=200`, `backoff=2`, `max_retries=6`, `max_timeout_ms=3000`, `jitter_permille=100`, `tick_ms=5`, `horizon_ms=60000`.
 - Experiment 2: `members=5`, run at `loss_permille=0`, sweeping `threshold_values=1..5` and `compromised_values=0..5` with the same timeout/backoff/jitter settings.
-- Experiment 3: `members=6`, `threshold=3`, `scenarios=both_admit,admit_vs_revoke`, `loss_values=0,100,300`, `sync_interval_ms=100`, `partition_ms=2000`, `phase_horizon_ms=20000` for the recorded run (current default is `60000`), and `horizon_ms=30000`.
+- Experiment 3: `members=6`, `threshold=3`, `scenarios=both_admit,admit_vs_revoke`, `loss_values=0,100,300`, `sync_interval_ms=100`, `partition_ms=2000`, `phase_horizon_ms=60000`, and `horizon_ms=30000`.
 
 From a clean working tree, the recorded results are reproduced with:
 
 ```sh
 scripts/run_all.sh
-scripts/make_tables.sh docs/results/a2c1762
+scripts/make_tables.sh docs/results/aead6ab
 ```
 
-`scripts/run_all.sh` configures, builds, runs `ctest`, and writes `exp1`, `exp2`, and `exp3` under `docs/results/<commit>/`. `scripts/make_tables.sh` reads the CSV and `*.config` files in a results directory and writes the Markdown tables. The checked-in tables are `docs/results/a2c1762/tables.md`.
+`scripts/run_all.sh` configures, builds, runs `ctest`, and writes `exp1`, `exp2`, and `exp3` under `docs/results/<commit>/`. `scripts/make_tables.sh` reads the CSV and `*.config` files in a results directory and writes the Markdown tables. The checked-in tables are `docs/results/aead6ab/tables.md`.
+
+The earlier results folder `docs/results/a2c1762/` was removed because that run is superseded (it remains in git history). Its Experiment 3 used a `20000` ms phase-1 window that cut off late ACK deliveries and reported `45` and `43` setup failures at `loss_permille` `300`; rerunning with a `60000` ms window gives `29` and `27`, the same setup-failure counts as before the ACK change. That was an experiment-parameter issue, not a protocol issue.
 
 ## 2. Experiment 1: admission vs loss
 
@@ -59,16 +61,16 @@ Raising `t` raises the number of compromised members needed for the attacker to 
 
 ## 4. Experiment 3: partition and merge
 
-Post-ACK results (`docs/results/a2c1762/exp3/exp3_summary.csv`):
+Post-ACK results (`docs/results/aead6ab/exp3/exp3_summary.csv`):
 
 | scenario | loss_permille | trials | converged | setup_failed | horizon | safety_ok_count | median_ms | p95_ms | mean_ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | both_admit | 0 | 500 | 500 | 0 | 0 | 500 | 60 | 60 | 59 |
 | both_admit | 100 | 500 | 500 | 0 | 0 | 500 | 60 | 65 | 61 |
-| both_admit | 300 | 500 | 455 | 45 | 0 | 455 | 80 | 155 | 87 |
+| both_admit | 300 | 500 | 471 | 29 | 0 | 471 | 80 | 155 | 87 |
 | admit_vs_revoke | 0 | 500 | 500 | 0 | 0 | 500 | 60 | 60 | 59 |
-| admit_vs_revoke | 100 | 500 | 499 | 1 | 0 | 499 | 60 | 65 | 61 |
-| admit_vs_revoke | 300 | 500 | 457 | 43 | 0 | 457 | 80 | 155 | 87 |
+| admit_vs_revoke | 100 | 500 | 500 | 0 | 0 | 500 | 60 | 65 | 61 |
+| admit_vs_revoke | 300 | 500 | 473 | 27 | 0 | 473 | 80 | 155 | 87 |
 
 Pre-ACK reference (`docs/results/before-ack-0443b6f/exp3_summary.csv`, same seed and trial count):
 
@@ -81,11 +83,13 @@ Pre-ACK reference (`docs/results/before-ack-0443b6f/exp3_summary.csv`, same seed
 | admit_vs_revoke | 100 | 500 | 499 | 0 | 1 | 499 | 60 | 85 | 64 |
 | admit_vs_revoke | 300 | 500 | 458 | 27 | 15 | 458 | 110 | 180 | 116 |
 
-Horizon trials went from `3` and `28` for `both_admit` at `loss_permille` `100` and `300`, and `1` and `15` for `admit_vs_revoke` at `100` and `300`, to `0` in every row after the ACK fix. `safety_ok_count` equals `converged` in every row of both tables: `500`, `500`, `455`, `500`, `499`, `457` in the post-ACK table and `500`, `497`, `443`, `500`, `499`, `458` in the pre-ACK table. Median convergence at `loss_permille` `300` changed from `115` ms to `80` ms for `both_admit` and from `110` ms to `80` ms for `admit_vs_revoke`; at `100` it remains `60` ms in both scenarios. The p95 at `300` changed from `165` ms to `155` ms (`both_admit`) and from `180` ms to `155` ms (`admit_vs_revoke`), and the mean from `121` ms to `87` ms and from `116` ms to `87` ms.
+Horizon trials went from `3` and `28` for `both_admit` at `loss_permille` `100` and `300`, and `1` and `15` for `admit_vs_revoke` at `100` and `300`, to `0` in every row after the ACK fix. `safety_ok_count` equals `converged` in every row of both tables: `500`, `500`, `471`, `500`, `500`, `473` in the post-ACK table and `500`, `497`, `443`, `500`, `499`, `458` in the pre-ACK table. Median convergence at `loss_permille` `300` changed from `115` ms to `80` ms for `both_admit` and from `110` ms to `80` ms for `admit_vs_revoke`; at `100` it remains `60` ms in both scenarios. The p95 at `300` changed from `165` ms to `155` ms (`both_admit`) and from `180` ms to `155` ms (`admit_vs_revoke`), and the mean from `121` ms to `87` ms and from `116` ms to `87` ms.
 
 The ACK explanation is consistent with the data, but no stuck trial was inspected, so it is a likely cause of the drop in horizon trials, not a proven one.
 
-The `setup_failed` outcomes are a liveness limit of the `3/3` split with `t=3`: every member is needed for a `t=3` quorum, so there is no spare member to absorb loss on a side. They are not a safety issue: safety is asserted only on converged trials, and `safety_ok_count` equals `converged` in every row. The post-ACK `setup_failed` counts are `45` for `both_admit` at `loss_permille` `300` and `43` for `admit_vs_revoke` at `300`, higher than the pre-ACK counts `29` and `27` in the same rows; the observed rate was not fully explained by the available data.
+The `setup_failed` outcomes are a liveness limit of the `3/3` split with `t=3`: every member is needed for a `t=3` quorum, so there is no spare member to absorb loss on a side. They are not a safety issue: safety is asserted only on converged trials, and `safety_ok_count` equals `converged` in every row. At `loss_permille` `300`, `setup_failed` is `29` and `27` of `500`, the same as before the ACK change.
+
+An earlier run at commit `a2c1762` showed `45` and `43` setup failures at `loss_permille` `300` because its `20000` ms phase-1 window cut off late ACK deliveries. That was an experiment-parameter issue, found by rerunning with a `60000` ms window; the `a2c1762` results are superseded, and the `docs/results/a2c1762/` folder was removed from the working tree while history keeps it.
 
 ## 5. Limitations
 
