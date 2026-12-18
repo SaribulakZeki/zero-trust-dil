@@ -1,0 +1,7 @@
+scenario,loss_permille,trials,converged,setup_failed,horizon,safety_ok_count,median_ms,p95_ms,mean_ms
+both_admit,0,500,500,0,0,500,60,60,59
+both_admit,100,500,500,0,0,500,60,65,61
+both_admit,300,500,471,29,0,471,80,155,87
+admit_vs_revoke,0,500,500,0,0,500,60,60,59
+admit_vs_revoke,100,500,500,0,0,500,60,65,61
+admit_vs_revoke,300,500,473,27,0,473,80,155,87
