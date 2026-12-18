@@ -235,3 +235,8 @@ add_test(NAME exp2_matrix
             "$<TARGET_FILE:ztm_experiment>"
 )
 set_tests_properties(exp2_matrix PROPERTIES TIMEOUT 120)
+
+add_test(NAME report_scripts
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/report_scripts.sh"
+)
+set_tests_properties(report_scripts PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
