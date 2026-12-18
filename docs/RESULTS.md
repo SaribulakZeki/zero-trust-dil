@@ -8,7 +8,7 @@ The recorded results are from commit `a2c1762`, seed `1`, with trials `exp1=1000
 
 - Experiment 1: `members=5`, `threshold=3`, `loss_values=0,100,300,500`, `delay_ms=20`, `jitter_ms=10`, `timeout_ms=200`, `backoff=2`, `max_retries=6`, `max_timeout_ms=3000`, `jitter_permille=100`, `tick_ms=5`, `horizon_ms=60000`.
 - Experiment 2: `members=5`, run at `loss_permille=0`, sweeping `threshold_values=1..5` and `compromised_values=0..5` with the same timeout/backoff/jitter settings.
-- Experiment 3: `members=6`, `threshold=3`, `scenarios=both_admit,admit_vs_revoke`, `loss_values=0,100,300`, `sync_interval_ms=100`, `partition_ms=2000`, `phase_horizon_ms=20000`, and `horizon_ms=30000`.
+- Experiment 3: `members=6`, `threshold=3`, `scenarios=both_admit,admit_vs_revoke`, `loss_values=0,100,300`, `sync_interval_ms=100`, `partition_ms=2000`, `phase_horizon_ms=20000` for the recorded run (current default is `60000`), and `horizon_ms=30000`.
 
 From a clean working tree, the recorded results are reproduced with:
 

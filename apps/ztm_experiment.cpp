@@ -105,7 +105,7 @@ struct Options {
     std::uint64_t horizon_ms = 60000;
     std::uint64_t sync_interval_ms = 100;
     std::uint64_t partition_ms = 2000;
-    std::uint64_t phase_horizon_ms = 20000;
+    std::uint64_t phase_horizon_ms = 60000;
     bool dump_stuck = false;
     bool help = false;
 };
@@ -214,7 +214,7 @@ void print_usage(std::ostream& out, const char* program)
         << "       " << program
         << " exp3 --trials N --seed S --commit <string> --out <dir>\n"
         << "       [--members 6] [--threshold 3] [--sync-interval-ms 100]\n"
-        << "       [--partition-ms 2000] [--phase-horizon-ms 20000]\n"
+        << "       [--partition-ms 2000] [--phase-horizon-ms 60000]\n"
         << "       [--horizon-ms 30000] [--delay-ms 20] [--jitter-ms 10]\n"
         << "       [--timeout-ms 200] [--backoff 2] [--max-retries 6]\n"
         << "       [--max-timeout-ms 3000] [--jitter-permille 100] [--tick-ms 5]\n"
