@@ -77,16 +77,66 @@ run_bounded() {
     wait "${pid}"
 }
 
-BASE_PORT=$(( (RANDOM % 20000) + 20000 ))
+MEMBER_COUNT=5
+JOINER_COUNT=3
+PORT_BLOCK_SIZE=$((MEMBER_COUNT + JOINER_COUNT))
+PORT_MIN=20000
+PORT_MAX=30000
+MAX_START_ATTEMPTS=5
+BASE_PORT=0
 NET="${TMPDIR}/net"
+
+# Probe a TCP port on loopback. `nc -z` is used when present; otherwise fall
+# back to bash's /dev/tcp support without adding a dependency.
+port_in_use() {
+    local port=$1
+    if command -v nc >/dev/null 2>&1; then
+        nc -z 127.0.0.1 "${port}" >/dev/null 2>&1
+        return $?
+    fi
+    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+port_block_free() {
+    local base=$1
+    local port
+    for ((port = base; port < base + PORT_BLOCK_SIZE; ++port)); do
+        if port_in_use "${port}"; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+choose_base_port() {
+    local max_base=$((PORT_MAX - PORT_BLOCK_SIZE + 1))
+    local attempt base
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        base=$((PORT_MIN + RANDOM % (max_base - PORT_MIN + 1)))
+        if port_block_free "${base}"; then
+            BASE_PORT=${base}
+            return 0
+        fi
+    done
+    return 1
+}
+
+provision_network() {
+    rm -rf "${NET}"
+    "${PROVISION}" "${NET}" "${MEMBER_COUNT}" 3 "${BASE_PORT}" "${JOINER_COUNT}" >/dev/null
+    [[ -f "${NET}/network.conf" ]] || fail "network.conf missing"
+}
+
+choose_base_port || fail "could not find a free port block"
+provision_network
 
 # --- strict parsing and key-permission checks -------------------------------
 if "${PROVISION}" "${TMPDIR}/bad-threshold" 5 6 "${BASE_PORT}" 1 >/dev/null 2>&1; then
     fail "provisioner accepted threshold > members"
 fi
-
-"${PROVISION}" "${NET}" 5 3 "${BASE_PORT}" 3 >/dev/null
-[[ -f "${NET}/network.conf" ]] || fail "network.conf missing"
 
 cp "${NET}/member_0.key" "${TMPDIR}/loose.key"
 chmod 0644 "${TMPDIR}/loose.key"
@@ -119,19 +169,89 @@ if "${NODE}" --role member --key "${NET}/member_0.key" \
 fi
 
 # --- five members -----------------------------------------------------------
-for i in 0 1 2 3 4; do
-    "${NODE}" --role member \
-        --key "${NET}/member_${i}.key" \
-        --network "${NET}/network.conf" \
-        >"${TMPDIR}/member_${i}.log" 2>&1 &
-    PIDS+=("$!")
-done
+stop_members() {
+    local pid
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+            kill "${pid}" 2>/dev/null || true
+        fi
+    done
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+        if [[ -n "${pid}" ]]; then
+            wait "${pid}" 2>/dev/null || true
+        fi
+    done
+    PIDS=()
+}
 
-for i in 0 1 2 3 4; do
-    wait_for_log "${TMPDIR}/member_${i}.log" "listening" 100 \
-        || fail "member ${i} did not start"
-    kill -0 "${PIDS[$i]}" 2>/dev/null || fail "member ${i} exited during startup"
+start_members() {
+    local i
+    PIDS=()
+    for i in 0 1 2 3 4; do
+        "${NODE}" --role member \
+            --key "${NET}/member_${i}.key" \
+            --network "${NET}/network.conf" \
+            >"${TMPDIR}/member_${i}.log" 2>&1 &
+        PIDS+=("$!")
+    done
+}
+
+# Returns 0 when all members are listening, 2 on "Address already in use", and
+# 1 for any other startup failure.
+wait_for_members_started() {
+    local waited=0 i ready
+    while (( waited < 100 )); do
+        ready=1
+        for i in 0 1 2 3 4; do
+            if [[ ! -f "${TMPDIR}/member_${i}.log" ]] \
+                || ! grep -q "listening" "${TMPDIR}/member_${i}.log"; then
+                ready=0
+            fi
+            if [[ -n "${PIDS[$i]:-}" ]] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
+                if grep -q "Address already in use" "${TMPDIR}/member_${i}.log" 2>/dev/null; then
+                    return 2
+                fi
+                echo "member ${i} exited during startup" >&2
+                return 1
+            fi
+        done
+        if (( ready == 1 )); then
+            return 0
+        fi
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
+start_attempt=0
+members_started=0
+while (( start_attempt < MAX_START_ATTEMPTS )); do
+    start_attempt=$((start_attempt + 1))
+    if (( start_attempt > 1 )); then
+        choose_base_port || fail "could not find a free port block on startup retry ${start_attempt}"
+        provision_network
+    fi
+
+    start_members
+    startup_status=0
+    wait_for_members_started || startup_status=$?
+    if (( startup_status == 0 )); then
+        members_started=1
+        break
+    fi
+
+    stop_members
+    if (( startup_status == 2 )); then
+        echo "e2e: member startup hit 'Address already in use' on attempt ${start_attempt}/${MAX_START_ATTEMPTS} (base port ${BASE_PORT})" >&2
+        if (( start_attempt < MAX_START_ATTEMPTS )); then
+            continue
+        fi
+        fail "members could not bind after ${MAX_START_ATTEMPTS} attempts (address already in use)"
+    fi
+    fail "member startup failed"
 done
+(( members_started == 1 )) || fail "member startup failed"
 
 run_joiner() {
     local index=$1
