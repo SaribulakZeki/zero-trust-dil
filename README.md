@@ -70,6 +70,17 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --pre
 
 On Linux, use the same commands with the distribution packages for libsodium, ZeroMQ, and cppzmq.
 
+## Linux (Docker)
+
+Build and test on Linux (Ubuntu 24.04) with Docker:
+
+```sh
+docker build -t ztm-linux .
+docker run --rm ztm-linux bash -c 'ctest --test-dir build --output-on-failure'
+```
+
+Only arm64 was verified; x86 was not tested.
+
 > The library and tests build from M1 onward; M3 adds the real ZeroMQ transport and the `apps/` process entry points.
 
 ## Running a local network
@@ -181,7 +192,7 @@ Headline findings from commit `aead6ab`, seed `1`:
 
 ## Limitations
 
-The complete list is in [docs/RESULTS.md §5 Limitations](docs/RESULTS.md#5-limitations): unauthenticated transport identities, the allowlist as a temporary enrollment stand-in, external compromise detection, admitted nodes not signing, revocation propagation during partitions, independent per-message loss, one Experiment 3 topology, simulated time, and Linux build verification still pending. Out-of-scope threats and residual risks are listed in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+The complete list is in [docs/RESULTS.md §5 Limitations](docs/RESULTS.md#5-limitations): unauthenticated transport identities, the allowlist as a temporary enrollment stand-in, external compromise detection, admitted nodes not signing, revocation propagation during partitions, independent per-message loss, one Experiment 3 topology, and simulated time. The Linux build was verified on arm64 via Docker; x86 was not tested. Out-of-scope threats and residual risks are listed in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 ## Scope
 
